@@ -454,6 +454,13 @@ private struct EmbeddedTerminal: NSViewControllerRepresentable {
         return controller
     }
 
+    func sizeThatFits(_ proposal: ProposedViewSize, nsViewController: NSViewController, context: Context) -> CGSize? {
+        // The transcript scrolls inside the pane. Its intrinsic size does not determine the pane size.
+        guard let width = proposal.width, width.isFinite,
+              let height = proposal.height, height.isFinite else { return nil }
+        return CGSize(width: width, height: height)
+    }
+
     func updateNSViewController(_ controller: NSViewController, context: Context) {
         PtySession.configureSSHHosts(hosts)
         (controller as? TerminalViewController)?.toolbarInset = toolbarInset

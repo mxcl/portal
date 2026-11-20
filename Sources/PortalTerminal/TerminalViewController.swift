@@ -1798,27 +1798,32 @@ private final class BlockView: NSView {
         }
         updateOutputHeight()
 
+        switch block.state {
+        case .running:
+            layer?.backgroundColor = runningBackground.cgColor
+            minimumHeightConstraint?.constant = Metrics.runningMinimumHeight
+        case .completed(let code):
+            layer?.backgroundColor = (code == 0 ? completedBackground : failedBackground).cgColor
+            minimumHeightConstraint?.constant = 0
+        }
+        updateStickyHeader()
+        updateMetadata(for: block, now: now)
+        applyFindSelectionAppearance(bounce: false)
+    }
+
+    func updateMetadata(for block: TerminalBlock, now: Date) {
         var metadata = [
             MetadataSegment(text: displayCwd(block.cwd), color: .secondaryLabelColor)
         ]
         switch block.state {
         case .running:
-            layer?.backgroundColor = runningBackground.cgColor
             if !hidesLiveDuration {
                 metadata.append(MetadataSegment(
                     text: liveDurationText(startedAt: block.startedAt, now: now),
                     color: .tertiaryLabelColor
                 ))
             }
-            minimumHeightConstraint?.constant = Metrics.runningMinimumHeight
-
         case .completed(let code):
-            minimumHeightConstraint?.constant = 0
-
-            layer?.backgroundColor = (code == 0
-                ? completedBackground
-                : failedBackground
-            ).cgColor
             if let duration = durationText(for: block) {
                 metadata.append(MetadataSegment(text: duration, color: .tertiaryLabelColor))
             }
@@ -1829,9 +1834,7 @@ private final class BlockView: NSView {
                 metadata.append(MetadataSegment(text: "exit \(code)", color: .systemRed))
             }
         }
-        updateStickyHeader()
         metaLabel.attributedStringValue = attributedMetadata(metadata)
-        applyFindSelectionAppearance(bounce: false)
     }
 
     func setFindSelection(target: FindResultTarget?, range: NSRange? = nil, bounce: Bool = false) {
@@ -4264,9 +4267,11 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
             let clip = tab.scrollView.contentView
             clip.setBoundsOrigin(NSPoint(x: 0, y: clip.bounds.minY - 0.5))
             let originalY = clip.bounds.minY
+            tab.pendingBlockViewUpdates.insert(id)
             controller.refreshRunningElapsedTime(in: tab)
             controller.stopRunningElapsedUpdates(for: tab)
             guard abs(clip.bounds.minY - originalY) < 0.01 else { return false }
+            guard tab.pendingBlockViewUpdates.contains(id) else { return false }
             for index in 0..<10 {
                 let output = String(repeating: "replacement \(index)\n", count: 100)
                 tab.commandLifecycle.apply(.output(blockID: id, plainText: output,
@@ -7547,7 +7552,7 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
             return
         }
 
-        updateBlockViewNow(for: runningBlock.id, in: tab, now: now)
+        tab.blockViews[runningBlock.id]?.updateMetadata(for: runningBlock, now: now)
 
         let refreshInterval = displayRefreshInterval(for: tab)
         let interval = BlockView.liveDurationRefreshInterval(
@@ -7841,17 +7846,17 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
         }
     }
 
-    private func updateBlockViewNow(for blockID: UUID, in tab: TerminalTab, now: Date = Date()) {
+    private func updateBlockViewNow(for blockID: UUID, in tab: TerminalTab) {
         tab.pendingBlockViewUpdates.remove(blockID)
         guard let block = tab.blocks.first(where: { $0.id == blockID }) else { return }
         let wasAtBottom = tab.isScrolledToBottom
         let document = tab.scrollView.documentView
         let previousHeight = document?.bounds.height
         ensureBlockView(for: blockID, in: tab)
-        tab.blockViews[blockID]?.update(with: block, now: now)
+        tab.blockViews[blockID]?.update(with: block)
         if wasAtBottom {
             document?.layoutSubtreeIfNeeded()
-            // Unchanged output and timer ticks must not interrupt an upward scroll.
+            // Unchanged output must not interrupt an upward scroll.
             if document?.bounds.height != previousHeight { scrollToBottomNow(tab) }
         }
     }

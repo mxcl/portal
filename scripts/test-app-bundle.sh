@@ -2,6 +2,7 @@
 set -eu
 app=${1:?Usage: test-app-bundle.sh /path/to/Portal Hub.app}
 helper="$app/Contents/Library/LoginItems/Portal Menu Helper.app"
+test "$(plutil -extract CFBundleDisplayName raw "$helper/Contents/Info.plist")" = 'Portal Menu Helper'
 test "$(plutil -extract CFBundleName raw "$helper/Contents/Info.plist")" = 'Portal Menu Helper'
 test "$(plutil -extract CFBundleIconFile raw "$helper/Contents/Info.plist")" = AppIcon
 test "$(plutil -extract LSUIElement raw "$helper/Contents/Info.plist")" = true

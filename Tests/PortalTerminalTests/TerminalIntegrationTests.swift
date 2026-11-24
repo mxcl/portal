@@ -45,6 +45,35 @@ struct TerminalIntegrationTests {
         #expect(updated)
     }
 
+    @Test @MainActor func pasteShortcutReachesRunningCommandAfterClickingOutput() throws {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 200),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        let root = try #require(window.contentView)
+        let output = NSTextView(frame: root.bounds)
+        output.isEditable = false
+        root.addSubview(output)
+        let input = PtyPassthroughView(frame: .zero)
+        root.addSubview(input)
+        let clipboard = NSPasteboard.withUniqueName()
+        defer { clipboard.releaseGlobally() }
+        clipboard.setString("sample-code", forType: .string)
+        input.pasteboard = clipboard
+        var received: [String] = []
+        input.onInput = { received.append($0) }
+        let paste = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero,
+            modifierFlags: .command, timestamp: 0, windowNumber: window.windowNumber,
+            context: nil, characters: "v", charactersIgnoringModifiers: "v", isARepeat: false, keyCode: 9))
+        for responder in [output as NSView, input] {
+            #expect(window.makeFirstResponder(responder))
+            #expect(window.performKeyEquivalent(with: paste))
+        }
+        #expect(received == ["sample-code", "sample-code"])
+        input.isHidden = true // The command editor also handles Find while a command runs.
+        _ = window.performKeyEquivalent(with: paste)
+        #expect(received.count == 2)
+    }
+
     @Test @MainActor func referenceInsertionPreservesDraftAndRejectsBusySessions() {
         #expect(TerminalViewController.referenceInsertionSelfTest())
     }

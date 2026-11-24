@@ -2571,12 +2571,27 @@ private enum TerminalMouseEncoder {
     }
 }
 
-private final class PtyPassthroughView: NSView {
+final class PtyPassthroughView: NSView {
     var onInput: ((String) -> Void)?
     var onInterrupt: (() -> Void)?
     var usesApplicationCursorKeys: (() -> Bool)?
 
     override var acceptsFirstResponder: Bool { true }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard event.type == .keyDown,
+              event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command,
+              event.charactersIgnoringModifiers?.lowercased() == "v",
+              !isHiddenOrHasHiddenAncestor,
+              let tabView = superview,
+              let responder = window?.firstResponder as? NSView,
+              responder.isDescendant(of: tabView)
+        else { return super.performKeyEquivalent(with: event) }
+
+        window?.makeFirstResponder(self)
+        paste(nil)
+        return true
+    }
 
     override func keyDown(with event: NSEvent) {
         guard let sequence = terminalSequence(for: event) else {
@@ -2586,8 +2601,10 @@ private final class PtyPassthroughView: NSView {
         handleTerminalSequence(sequence)
     }
 
+    var pasteboard: NSPasteboard = .general
+
     @objc func paste(_ sender: Any?) {
-        paste(from: .general)
+        paste(from: pasteboard)
     }
 
     private func paste(from pasteboard: NSPasteboard) {
@@ -5055,7 +5072,6 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
         tab.commandBarView.layer?.backgroundColor = NSColor.selectedControlColor.withAlphaComponent(0.32).cgColor
         tab.findCloseButton.isHidden = false
         tab.inputView.setAccessibilityLabel("Terminal history find")
-        updatePassthroughVisibility(for: tab)
         updateCommandBarVisibility(for: tab)
         updateFindResults(in: tab, bounce: false)
         focusInput(for: tab)
@@ -5077,7 +5093,6 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
         if tab.isShellReady {
             updateCommandBarDirectoryStatus(for: tab, forceRefresh: true)
         }
-        updatePassthroughVisibility(for: tab)
         updateCommandBarVisibility(for: tab)
         focusInput(for: tab)
     }
@@ -6851,7 +6866,6 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
             exitsShellAfterCompletion: exitsShellAfterCompletion
         )
         tab.session.write(script, suppressEcho: true)
-        updatePassthroughVisibility(for: tab)
         focusInput(for: tab)
     }
 
@@ -7598,7 +7612,6 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
         } else if isCommandRunning(in: tab) {
             startRunningElapsedUpdates(for: tab)
         }
-        updatePassthroughVisibility(for: tab)
         updateCommandBarVisibility(for: tab)
 
         resizePtyToViewport(for: tab)
@@ -7608,7 +7621,8 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
 
     private func updateCommandBarVisibility(for tab: TerminalTab) {
         onActivityChange?()
-        let shouldShowCommandBar = tab.isFindMode || (!tab.isTerminalControlActive && !isCommandRunning(in: tab))
+        let shouldShowCommandBar = !shouldSendInputToPty(in: tab)
+        tab.ptyPassthroughView.isHidden = shouldShowCommandBar
         guard tab.commandBarView.isHidden == shouldShowCommandBar else { return }
         tab.commandBarView.isHidden = !shouldShowCommandBar
         tab.commandSeparator.isHidden = !shouldShowCommandBar
@@ -7620,10 +7634,6 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
     private func focusInput(for tab: TerminalTab) {
         guard activeTabID == tab.id else { return }
         view.window?.makeFirstResponder(commandFocusTarget(for: tab))
-    }
-
-    private func updatePassthroughVisibility(for tab: TerminalTab) {
-        tab.ptyPassthroughView.isHidden = !shouldSendInputToPty(in: tab)
     }
 
     private func shouldSendInputToPty(in tab: TerminalTab) -> Bool {

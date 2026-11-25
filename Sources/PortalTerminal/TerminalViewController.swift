@@ -932,10 +932,9 @@ private final class SelectableBlockTextField: NSTextField {
     }
 }
 
-private final class BlockOutputTextView: NSTextView {
+final class BlockOutputTextView: NSTextView {
     private static let linkCapsuleColor = NSColor.labelColor.withAlphaComponent(0.10)
     private var linkTrackingArea: NSTrackingArea?
-    private var firstMouseLink: (value: Any, characterIndex: Int)?
     var onTerminalMouseEvent: ((NSEvent, NSPoint) -> Bool)?
     private var hoveredLinkRange: NSRange? {
         didSet {
@@ -957,20 +956,12 @@ private final class BlockOutputTextView: NSTextView {
     override var mouseDownCanMoveWindow: Bool { false }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
-        firstMouseLink = event.flatMap(link(at:))
-        return true
+        guard let event, event.type == .leftMouseDown else { return true }
+        return !updateLinkHover(for: event)
     }
 
     override func mouseDown(with event: NSEvent) {
-        if forwardTerminalMouseEvent(event) {
-            firstMouseLink = nil
-            return
-        }
-        let firstMouseLink = firstMouseLink
-        super.mouseDown(with: event)
-        guard self.firstMouseLink != nil, let firstMouseLink else { return }
-        self.firstMouseLink = nil
-        clicked(onLink: firstMouseLink.value, at: firstMouseLink.characterIndex)
+        if !forwardTerminalMouseEvent(event) { super.mouseDown(with: event) }
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -1044,6 +1035,11 @@ private final class BlockOutputTextView: NSTextView {
             NSCursor.arrow.set()
             return
         }
+        updateLinkHover(for: event)
+    }
+
+    @discardableResult
+    private func updateLinkHover(for event: NSEvent) -> Bool {
         let point = convert(event.locationInWindow, from: nil)
         var hoveredRange: NSRange?
         enumerateLinkRects { range, rect in
@@ -1053,6 +1049,7 @@ private final class BlockOutputTextView: NSTextView {
         }
         hoveredLinkRange = hoveredRange
         (hoveredRange == nil ? NSCursor.iBeam : NSCursor.pointingHand).set()
+        return hoveredRange != nil
     }
 
     private func forwardTerminalMouseEvent(_ event: NSEvent) -> Bool {
@@ -1102,23 +1099,7 @@ private final class BlockOutputTextView: NSTextView {
         }
     }
 
-    private func link(at event: NSEvent) -> (value: Any, characterIndex: Int)? {
-        let point = convert(event.locationInWindow, from: nil)
-        var result: (value: Any, characterIndex: Int)?
-        enumerateLinkRects { [weak self] range, rect in
-            guard result == nil,
-                  rect.contains(point),
-                  let value = self?.textStorage?.attribute(.link, at: range.location, effectiveRange: nil)
-            else {
-                return
-            }
-            result = (value, range.location)
-        }
-        return result
-    }
-
     override func clicked(onLink link: Any, at charIndex: Int) {
-        firstMouseLink = nil
         if let fileLink = link as? Ansi.FileLink {
             followFileLink(fileLink)
             return

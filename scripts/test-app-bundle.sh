@@ -40,6 +40,12 @@ for bundle in "$app" "$terminal" "$app/Contents/Helpers/Portal Session Helper.ap
 done
 test "$(plutil -extract CFBundleDisplayName raw "$app/Contents/Resources/portal_PortalApp.bundle/Contents/Info.plist")" = 'Portal Hub Resources'
 for bundle in "$app" "$terminal"; do
+  session_helper="$bundle/Contents/Helpers/Portal Session Helper.app"
+  test "$(plutil -extract CFBundleIconFile raw "$session_helper/Contents/Info.plist")" = AppIcon
+  test "$(plutil -extract CFBundleIconName raw "$session_helper/Contents/Info.plist")" = AppIcon
+  for icon in AppIcon.icns Assets.car; do
+    test "$bundle/Contents/Resources/$icon" -ef "$session_helper/Contents/Resources/$icon"
+  done
   test "$(plutil -extract CFBundleDisplayName raw "$bundle/Contents/Resources/portal_PortalTerminal.bundle/Contents/Info.plist")" = 'Portal Terminal Resources'
 done
 codesign --verify --deep --strict "$terminal"

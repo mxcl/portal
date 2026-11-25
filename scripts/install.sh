@@ -107,6 +107,13 @@ xcrun actool "$repo_dir/app/terminal/AppIcon.icon" \
   --include-all-app-icons \
   --enable-on-demand-resources NO \
   --output-partial-info-plist "$stage/TerminalIconInfo.plist" >/dev/null
+for bundle in "$app" "$terminal"; do
+  session_helper="$bundle/Contents/Helpers/Portal Session Helper.app"
+  for icon in AppIcon.icns Assets.car; do
+    ln "$bundle/Contents/Resources/$icon" "$session_helper/Contents/Resources/$icon"
+  done
+  codesign --force --sign "$signing_identity" --options runtime --timestamp "$session_helper"
+done
 codesign --force --sign "$signing_identity" --options runtime --timestamp "$terminal"
 
 if ! security find-identity -v -p codesigning | grep -Fq "\"$signing_identity\""; then

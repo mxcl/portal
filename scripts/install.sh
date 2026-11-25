@@ -44,6 +44,8 @@ for resource_bundle in "$build_dir"/*.bundle; do
   case "$(basename "$resource_bundle")" in git-sync_*|CodeEdit*) continue ;; esac
   cp -R "$resource_bundle" "$app/Contents/Resources/"
 done
+plutil -replace CFBundleDisplayName -string 'Portal Hub Resources' "$app/Contents/Resources/portal_PortalApp.bundle/Contents/Info.plist"
+plutil -replace CFBundleDisplayName -string 'Portal Terminal Resources' "$app/Contents/Resources/portal_PortalTerminal.bundle/Contents/Info.plist"
 cp "$build_dir/portald" "$app/Contents/Resources/portald"
 cp "$build_dir/portal" "$app/Contents/Resources/portal"
 # Old peer configurations can still request the old paths; exec the newly named binaries.

@@ -35,6 +35,13 @@ test -f "$app/Contents/Resources/completions/fig/build/git.js"
 codesign --verify --deep --strict "$app"
 test ! -e "$app/Contents/Helpers/Portal.app"
 terminal="$(dirname -- "$app")/Portal.app"
+for bundle in "$app" "$terminal" "$app/Contents/Helpers/Portal Session Helper.app" "$terminal/Contents/Helpers/Portal Session Helper.app"; do
+  test "$(plutil -extract CFBundleDisplayName raw "$bundle/Contents/Info.plist")" = "$(basename "$bundle" .app)"
+done
+test "$(plutil -extract CFBundleDisplayName raw "$app/Contents/Resources/portal_PortalApp.bundle/Contents/Info.plist")" = 'Portal Hub Resources'
+for bundle in "$app" "$terminal"; do
+  test "$(plutil -extract CFBundleDisplayName raw "$bundle/Contents/Resources/portal_PortalTerminal.bundle/Contents/Info.plist")" = 'Portal Terminal Resources'
+done
 codesign --verify --deep --strict "$terminal"
 codesign --verify --strict -R '=identifier "dev.mxcl.git-sync.session-bridge"' \
   "$terminal/Contents/Helpers/portal-session-bridge"

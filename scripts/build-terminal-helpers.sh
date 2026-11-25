@@ -15,6 +15,7 @@ cat > "$helper_app/Contents/Info.plist" <<'PLIST'
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>dev.mxcl.portal.sessiond</string>
 <key>CFBundleExecutable</key><string>portal-sessiond</string>
+<key>CFBundleDisplayName</key><string>Portal Session Helper</string>
 <key>CFBundleName</key><string>Portal Session Helper</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>1.0.0</string>

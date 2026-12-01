@@ -24,10 +24,10 @@
           "image-name" : "Stargate.png",
           "name" : "Stargate",
           "position" : {
-            "scale" : 1.11,
+            "scale" : 0.92,
             "translation-in-points" : [
               0,
-              17
+              9
             ]
           }
         }

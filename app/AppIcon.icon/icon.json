@@ -21,8 +21,8 @@
         {
           "fill" : "none",
           "glass" : false,
-          "image-name" : "Portal.png",
-          "name" : "Portal",
+          "image-name" : "Stargate.png",
+          "name" : "Stargate",
           "position" : {
             "scale" : 0.95,
             "translation-in-points" : [

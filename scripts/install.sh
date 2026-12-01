@@ -74,7 +74,7 @@ if /usr/bin/plutil -extract LSUIElement raw "$app/Contents/Info.plist" >/dev/nul
   exit 1
 fi
 test "$(/usr/bin/plutil -extract LSUIElement raw "$menu/Contents/Info.plist")" = "true"
-xcrun actool "$repo_dir/app/Hub.xcassets" \
+xcrun actool "$repo_dir/app/AppIcon.icon" \
   --compile "$app/Contents/Resources" \
   --platform macosx \
   --target-device mac \

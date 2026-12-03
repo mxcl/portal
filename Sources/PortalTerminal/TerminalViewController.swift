@@ -1041,12 +1041,7 @@ final class BlockOutputTextView: NSTextView {
     @discardableResult
     private func updateLinkHover(for event: NSEvent) -> Bool {
         let point = convert(event.locationInWindow, from: nil)
-        var hoveredRange: NSRange?
-        enumerateLinkRects { range, rect in
-            if hoveredRange == nil, rect.contains(point) {
-                hoveredRange = range
-            }
-        }
+        let hoveredRange = linkRange(at: point)
         hoveredLinkRange = hoveredRange
         (hoveredRange == nil ? NSCursor.iBeam : NSCursor.pointingHand).set()
         return hoveredRange != nil
@@ -1062,41 +1057,40 @@ final class BlockOutputTextView: NSTextView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSGraphicsContext.saveGraphicsState()
-        Self.linkCapsuleColor.setFill()
-        enumerateLinkRects { [hoveredLinkRange] range, rect in
-            guard range == hoveredLinkRange else { return }
-            let capsuleRect = rect.insetBy(dx: -3, dy: -1)
-            guard capsuleRect.intersects(dirtyRect) else { return }
-            NSBezierPath(
-                roundedRect: capsuleRect,
-                xRadius: capsuleRect.height / 2,
-                yRadius: capsuleRect.height / 2
-            ).fill()
+        if let range = hoveredLinkRange, let layoutManager, let textContainer,
+           NSMaxRange(range) <= (textStorage?.length ?? 0) {
+            let origin = textContainerOrigin
+            let dirtyGlyphs = layoutManager.glyphRange(forBoundingRect: dirtyRect.insetBy(dx: -3, dy: -1)
+                .offsetBy(dx: -origin.x, dy: -origin.y), in: textContainer)
+            let linkGlyphs = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            let glyphs = NSIntersectionRange(dirtyGlyphs, linkGlyphs)
+            if glyphs.length > 0 {
+                NSGraphicsContext.saveGraphicsState()
+                Self.linkCapsuleColor.setFill()
+                layoutManager.enumerateEnclosingRects(forGlyphRange: glyphs,
+                    withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0), in: textContainer
+                ) { rect, _ in
+                    let capsule = rect.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: -3, dy: -1)
+                    NSBezierPath(roundedRect: capsule, xRadius: capsule.height / 2, yRadius: capsule.height / 2).fill()
+                }
+                NSGraphicsContext.restoreGraphicsState()
+            }
         }
-        NSGraphicsContext.restoreGraphicsState()
         super.draw(dirtyRect)
     }
 
-    private func enumerateLinkRects(_ body: @escaping (NSRange, NSRect) -> Void) {
-        guard let textStorage, let layoutManager, let textContainer else { return }
-        let fullRange = NSRange(location: 0, length: textStorage.length)
-        layoutManager.ensureLayout(for: textContainer)
-        textStorage.enumerateAttribute(.link, in: fullRange) { value, range, _ in
-            guard value != nil else { return }
-            let glyphRange = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
-            layoutManager.enumerateEnclosingRects(
-                forGlyphRange: glyphRange,
-                withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
-                in: textContainer
-            ) { [weak self] rect, _ in
-                guard let self else { return }
-                body(
-                    range,
-                    rect.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
-                )
-            }
-        }
+    private func linkRange(at viewPoint: NSPoint) -> NSRange? {
+        guard let textStorage, textStorage.length > 0, let layoutManager, let textContainer else { return nil }
+        let point = NSPoint(x: viewPoint.x - textContainerOrigin.x, y: viewPoint.y - textContainerOrigin.y)
+        let glyph = layoutManager.glyphIndex(for: point, in: textContainer)
+        guard glyph < layoutManager.numberOfGlyphs,
+              layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: textContainer)
+                .contains(point) else { return nil }
+        let index = layoutManager.characterIndexForGlyph(at: glyph)
+        var range = NSRange()
+        guard index < textStorage.length, textStorage.attribute(.link, at: index, longestEffectiveRange: &range,
+            in: NSRange(location: 0, length: textStorage.length)) != nil else { return nil }
+        return range
     }
 
     override func clicked(onLink link: Any, at charIndex: Int) {

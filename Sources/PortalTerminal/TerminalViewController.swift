@@ -1027,14 +1027,15 @@ private final class TranscriptScrollView: NSScrollView {
         super.setFrameSize(size)
     }
 
-    override func scrollWheel(with event: NSEvent) {
+    @objc private func liveScrollStarted() {
         resizeAnchor = nil
-        super.scrollWheel(with: event)
     }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(liveScrollStarted),
+            name: NSScrollView.willStartLiveScrollNotification, object: self)
         NotificationCenter.default.addObserver(self, selector: #selector(updateHeaders),
             name: NSView.boundsDidChangeNotification, object: contentView)
     }
@@ -4484,9 +4485,10 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
         await settle()
         let targetTop = document.convert(target.bounds, from: target).minY
         clip.scroll(to: NSPoint(x: 0, y: targetTop + 4))
+        let anchorOffset = clip.bounds.minY - targetTop
         window.setContentSize(NSSize(width: 320, height: 450))
         await settle()
-        guard abs(clip.bounds.minY - document.convert(target.bounds, from: target).minY - 4) < 1 else { return false }
+        guard abs(clip.bounds.minY - document.convert(target.bounds, from: target).minY - anchorOffset) < 1 else { return false }
         controller.applyFindSelection(in: tab, bounce: false, scroll: true)
         await settle()
         return document.bounds.height > height && target.window === window

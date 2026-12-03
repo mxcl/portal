@@ -36,6 +36,10 @@ private final class MenuBarIcon {
     let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let badge = MenuBarBadge(frame: .zero)
 
+    private var renderedPauseState: Bool?
+    private var renderedScale: CGFloat?
+    private var unreadState: Bool?
+
     init() {
         guard let button = statusItem.button else { return }
         badge.translatesAutoresizingMaskIntoConstraints = false
@@ -49,7 +53,14 @@ private final class MenuBarIcon {
     }
 
     func update(isPaused: Bool, hasUnreadNotifications: Bool) {
-        statusItem.button?.image = Self.image(isPaused: isPaused)
+        let scale = NSScreen.main?.backingScaleFactor ?? 2
+        if isPaused != renderedPauseState || scale != renderedScale {
+            statusItem.button?.image = Self.image(isPaused: isPaused, scale: scale)
+            renderedPauseState = isPaused
+            renderedScale = scale
+        }
+        guard unreadState != hasUnreadNotifications else { return }
+        unreadState = hasUnreadNotifications
         badge.isHidden = !hasUnreadNotifications
         statusItem.button?.setAccessibilityLabel(hasUnreadNotifications
             ? "Portal, unread GitHub notifications" : "Portal")
@@ -63,7 +74,7 @@ private final class MenuBarIcon {
         return image
     }()
 
-    private static func image(isPaused: Bool) -> NSImage {
+    private static func image(isPaused: Bool, scale: CGFloat) -> NSImage {
         // Keep the icon templated; the separate badge retains its own color.
         let renderer = ImageRenderer(content:
             Image(nsImage: Self.sessionIcon)
@@ -77,7 +88,7 @@ private final class MenuBarIcon {
                 .opacity(isPaused ? 0.45 : 1)
                 .frame(width: 16, height: 20)
         )
-        renderer.scale = NSScreen.main?.backingScaleFactor ?? 2
+        renderer.scale = scale
         let image = renderer.nsImage ?? NSImage()
         image.isTemplate = true
         return image

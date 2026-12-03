@@ -26,6 +26,8 @@ MainActor.assumeIsolated {
                 guard let image = button.image, image.isTemplate else {
                     fatalError("Native status button must retain template tinting")
                 }
+                icon.update(isPaused: paused, hasUnreadNotifications: unread)
+                assert(button.image === image, "Identical updates must reuse the menu icon")
                 assert(image.size == NSSize(width: 16, height: 20), "Unexpected icon spacing")
                 guard let bitmap = image.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)) else {
                     fatalError("Missing icon pixels")

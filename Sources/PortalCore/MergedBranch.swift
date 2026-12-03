@@ -52,6 +52,10 @@ public enum MergedBranchEligibility: Equatable, Sendable {
 extension Repository {
     public func mergedBranchEligibility(_ merge: MergedBranch) throws -> MergedBranchEligibility {
         try merge.validate()
+        let refs = try Git.text(["-C", url.path, "for-each-ref", "--format=%(refname)%00%(objectname)%00%(symref)", merge.sourceRef])
+        let matching = refs.split(separator: "\n").map { $0.split(separator: "\0", omittingEmptySubsequences: false) }
+            .first { $0.first == Substring(merge.sourceRef) }
+        guard let matching, matching.count == 3, matching[2].isEmpty, matching[1] == Substring(merge.oid) else { return .skipped }
         let remotes = try githubRemotes()
         let sourceRemotes = remotes.filter { $0.repository == merge.sourceRepository }
         guard placement == .checkedOut,
@@ -63,10 +67,6 @@ extension Repository {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             if !value.isEmpty && !allowed.contains(value) { return .skipped }
         }
-        let refs = try Git.text(["-C", url.path, "for-each-ref", "--format=%(refname)%00%(objectname)%00%(symref)", merge.sourceRef])
-        let matching = refs.split(separator: "\n").map { $0.split(separator: "\0", omittingEmptySubsequences: false) }
-            .first { $0.first == Substring(merge.sourceRef) }
-        guard let matching, matching.count == 3, matching[2].isEmpty, matching[1] == Substring(merge.oid) else { return .skipped }
         // Include linked worktrees and in-progress rebase/bisect operations reported by Git.
         let worktrees = try Git.text(["-C", url.path, "worktree", "list", "--porcelain", "-z"])
         if worktrees.split(separator: "\0").contains(Substring("branch \(merge.sourceRef)")) { return .deferred }

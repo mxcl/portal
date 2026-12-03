@@ -15,6 +15,10 @@ struct TerminalIntegrationTests {
         #expect(await TerminalViewController.outputScrollingSelfTest(startsAtBottom: true, smallScroll: true))
     }
 
+    @Test @MainActor func findRemountsHistoricalOutputAndPreservesScrollGeometry() async {
+        #expect(await TerminalViewController.historyViewportSelfTest())
+    }
+
     @Test @MainActor func repeatedCommandsKeepOutputAboveComposer() async {
         #expect(await TerminalViewController.repeatedCommandScrollingSelfTest())
     }

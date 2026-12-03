@@ -879,11 +879,158 @@ final class TahoeGlassRootView: NSView {
 
 }
 
-private final class TranscriptScrollView: NSScrollView {
-    // Command order is also vertical order in the flipped transcript document.
+// Detach completed history in small groups so crossing a command boundary usually
+// needs no view-tree changes. The placeholder preserves the exact scroll geometry.
+private final class TranscriptSectionView: NSView {
+    static let capacity = 8
+    let content = NSStackView()
     var blocks: [BlockView] = []
+    private var placeholderHeight: NSLayoutConstraint?
+    private var measuredWidth: CGFloat = 0
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        translatesAutoresizingMaskIntoConstraints = false
+        content.orientation = .vertical
+        content.spacing = 0
+        content.alignment = .leading
+        content.translatesAutoresizingMaskIntoConstraints = false
+        mount()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func mount() {
+        guard content.superview == nil else { return }
+        placeholderHeight?.isActive = false
+        placeholderHeight = nil
+        addSubview(content)
+        NSLayoutConstraint.activate([
+            content.leadingAnchor.constraint(equalTo: leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: trailingAnchor),
+            content.topAnchor.constraint(equalTo: topAnchor),
+            content.bottomAnchor.constraint(equalTo: bottomAnchor)
+        ])
+    }
+
+    func detach() {
+        guard content.superview != nil, bounds.height > 0, bounds.width > 0 else { return }
+        if let responder = window?.firstResponder as? NSView, responder.isDescendant(of: content) { return }
+        measuredWidth = bounds.width
+        let height = heightAnchor.constraint(equalToConstant: bounds.height)
+        content.removeFromSuperview()
+        height.isActive = true
+        placeholderHeight = height
+    }
+
+    override func setFrameSize(_ size: NSSize) {
+        super.setFrameSize(size)
+        // Line wrapping changes every cached height when the terminal width changes.
+        if placeholderHeight != nil && abs(size.width - measuredWidth) > 0.5 {
+            if let scroll = enclosingScrollView as? TranscriptScrollView {
+                scroll.mount(self)
+                scroll.scheduleVisibilityUpdate()
+            }
+        }
+    }
+}
+
+private final class TranscriptScrollView: NSScrollView {
+    private(set) var sections: [TranscriptSectionView] = []
+    private var visibilityUpdateScheduled = false
+    private var updatingHeaders = false
+    private var mountedSections = Set<TranscriptSectionView>()
+
+    func append(_ section: TranscriptSectionView) {
+        sections.append(section)
+        mountedSections.insert(section)
+        scheduleVisibilityUpdate()
+    }
+
+    func resetSections() {
+        sections.removeAll()
+        mountedSections.removeAll()
+        previousBlock = nil
+        previousNeighbor = nil
+        resizeAnchor = nil
+    }
+
+    func mount(_ section: TranscriptSectionView) {
+        section.mount()
+        mountedSections.insert(section)
+    }
+
+    func scheduleVisibilityUpdate() {
+        guard !visibilityUpdateScheduled else { return }
+        visibilityUpdateScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            visibilityUpdateScheduled = false
+            if let anchor = resizeAnchor, let documentView {
+                resizeAnchor = nil
+                var target = contentView.bounds
+                switch anchor {
+                case .bottom:
+                    documentView.layoutSubtreeIfNeeded()
+                    target.origin.y = documentView.bounds.height + contentInsets.bottom - target.height
+                case .block(let block, let offset):
+                    if let section = block.section { mount(section) }
+                    documentView.layoutSubtreeIfNeeded()
+                    let row = documentView.convert(block.bounds, from: block)
+                    target.origin.y = row.minY + min(offset, row.height) - contentInsets.top
+                }
+                contentView.scroll(to: contentView.constrainBoundsRect(target).origin)
+            }
+            updateHeaders()
+        }
+    }
+
+    // Both the sections and the blocks in each section are in transcript order.
+    private func index<V: NSView>(at y: CGFloat, in views: [V], document: NSView) -> Int {
+        var low = 0
+        var high = views.count
+        while low < high {
+            let mid = low + (high - low) / 2
+            let view = views[mid]
+            if document.convert(view.bounds, from: view).maxY < y {
+                low = mid + 1
+            } else {
+                high = mid
+            }
+        }
+        return min(low, views.count - 1)
+    }
+
     private weak var previousBlock: BlockView?
     private weak var previousNeighbor: BlockView?
+
+    private enum ResizeAnchor {
+        case bottom
+        case block(BlockView, offset: CGFloat)
+    }
+    private var resizeAnchor: ResizeAnchor?
+
+    override func setFrameSize(_ size: NSSize) {
+        if resizeAnchor == nil, abs(size.width - frame.width) > 0.5, frame.width > 0,
+           let documentView, !sections.isEmpty {
+            let top = contentView.bounds.minY + contentInsets.top
+            let section = sections[index(at: top, in: sections, document: documentView)]
+            if contentView.bounds.maxY >= documentView.bounds.height + contentInsets.bottom - 1 {
+                resizeAnchor = .bottom
+                scheduleVisibilityUpdate()
+            } else if section.content.superview != nil, !section.blocks.isEmpty {
+                let block = section.blocks[index(at: top, in: section.blocks, document: documentView)]
+                resizeAnchor = .block(block, offset: top - documentView.convert(block.bounds, from: block).minY)
+                scheduleVisibilityUpdate()
+            }
+        }
+        super.setFrameSize(size)
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        resizeAnchor = nil
+        super.scrollWheel(with: event)
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -895,24 +1042,30 @@ private final class TranscriptScrollView: NSScrollView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     @objc private func updateHeaders() {
-        guard let documentView, !blocks.isEmpty else { return }
-        let top = documentView.convert(NSPoint(x: 0, y: contentView.bounds.minY + contentInsets.top),
-                                       from: contentView).y
-        var low = 0
-        var high = blocks.count
-        while low < high {
-            let mid = low + (high - low) / 2
-            let block = blocks[mid]
-            if documentView.convert(block.bounds, from: block).maxY < top {
-                low = mid + 1
-            } else {
-                high = mid
-            }
+        guard !updatingHeaders, let documentView else { return }
+        updatingHeaders = true
+        defer { updatingHeaders = false }
+        let viewport = documentView.convert(contentView.bounds, from: contentView)
+        let top = viewport.minY + contentInsets.top
+        guard let last = sections.last else { return }
+        let buffered = viewport.insetBy(dx: 0, dy: -viewport.height)
+        let firstIndex = index(at: buffered.minY, in: sections, document: documentView)
+        let lastIndex = index(at: buffered.maxY, in: sections, document: documentView)
+        guard firstIndex <= lastIndex else { return }
+        let visible = sections[firstIndex...lastIndex]
+        for section in visible where section.content.superview == nil { mount(section) }
+        for section in mountedSections where section !== last && !visible.contains(section) {
+            section.detach()
+            if section.content.superview == nil { mountedSections.remove(section) }
         }
-        let index = min(low, blocks.count - 1)
+        let sectionIndex = index(at: top, in: sections, document: documentView)
+        let blocks = sections[sectionIndex].blocks
+        let following = sectionIndex + 1 < sections.count ? sections[sectionIndex + 1].blocks.first : nil
+        guard !blocks.isEmpty else { return }
+        let index = index(at: top, in: blocks, document: documentView)
         let current = blocks[index]
         // The next header may already overlap the titlebar while it pushes this one away.
-        let neighbor = index + 1 < blocks.count ? blocks[index + 1] : nil
+        let neighbor = index + 1 < blocks.count ? blocks[index + 1] : following
         for old in [previousBlock, previousNeighbor].compactMap({ $0 }) where old !== current && old !== neighbor {
             old.updateStickyHeader()
         }
@@ -1042,6 +1195,11 @@ final class BlockOutputTextView: NSTextView {
 
     override func scrollWheel(with event: NSEvent) {
         if !forwardTerminalMouseEvent(event) { super.scrollWheel(with: event) }
+    }
+
+    func replaceOutput(with output: NSAttributedString) {
+        hoveredLinkRange = nil
+        textStorage?.setAttributedString(output)
     }
 
     override func didChangeText() {
@@ -1351,6 +1509,7 @@ private final class BlockView: NSView {
 
     private enum Metrics {
         static let runningMinimumHeight: CGFloat = 100
+        static let horizontalPadding: CGFloat = 12
     }
 
     private enum DurationRounding: Equatable {
@@ -1381,6 +1540,7 @@ private final class BlockView: NSView {
     private var needsOutputHeightMeasurement = true
     private var renderedOutputRevision = -1
     private var lastBlock: TerminalBlock?
+    weak var section: TranscriptSectionView?
     weak var topSeparator: SeparatorView?
     weak var bottomSeparator: SeparatorView?
     var hasFailed: Bool {
@@ -1391,7 +1551,7 @@ private final class BlockView: NSView {
     private var findSelectionRange: NSRange?
 
     static func findScrollClearanceSelfTest(topInset: CGFloat, startingOffset: CGFloat) -> Bool {
-        let scrollView = TranscriptScrollView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
+        let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
         let document = FlippedDocumentView(frame: NSRect(x: 0, y: 0, width: 600, height: 2_400))
         scrollView.documentView = document
         scrollView.automaticallyAdjustsContentInsets = false
@@ -1399,7 +1559,8 @@ private final class BlockView: NSView {
         scrollView.contentView.postsBoundsChangedNotifications = true
         let view = BlockView(frame: NSRect(x: 0, y: 200, width: 600, height: 1_600))
         document.addSubview(view)
-        scrollView.blocks = [view]
+        NotificationCenter.default.addObserver(view, selector: #selector(updateStickyHeader),
+            name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
         let output = (0..<80).map { "output line \($0)\n" }.joined()
         view.update(with: TerminalBlock(
             id: UUID(), command: "print output", cwd: "/tmp", startedAt: Date(), finishedAt: Date(),
@@ -1426,7 +1587,7 @@ private final class BlockView: NSView {
     }
 
     static func stickyHeaderSelfTest() async -> Bool {
-        let scrollView = TranscriptScrollView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
+        let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
         let document = FlippedDocumentView(frame: NSRect(x: 0, y: 0, width: 600, height: 1_200))
         scrollView.documentView = document
         scrollView.automaticallyAdjustsContentInsets = false
@@ -1434,7 +1595,8 @@ private final class BlockView: NSView {
         let block = BlockView(frame: NSRect(x: 0, y: 0, width: 600, height: 600))
         block.commandLabel.stringValue = "printf 'long output'"
         document.addSubview(block)
-        scrollView.blocks = [block]
+        NotificationCenter.default.addObserver(block, selector: #selector(updateStickyHeader),
+            name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
         block.layoutSubtreeIfNeeded()
         let outputFrame = block.outputView.frame
         let commandFrame = block.commandLabel.frame
@@ -1446,11 +1608,11 @@ private final class BlockView: NSView {
                 guard block.needsLayout else { return false }
                 block.layoutSubtreeIfNeeded()
                 let headerFrame = document.convert(block.stickyHeader.bounds, from: block.stickyHeader)
-                let expectedY = min(scrollY, 600 - headerFrame.height)
+                let expectedY = scrollY > 600 ? 0 : min(scrollY, 600 - headerFrame.height)
                 guard abs(headerFrame.minY - expectedY) < 0.5,
                       headerFrame.maxY <= 600,
                       block.outputView.frame == outputFrame,
-                      block.scrollToTopButton.isHidden == (scrollY == 0) else { return false }
+                      block.scrollToTopButton.isHidden == (expectedY == 0) else { return false }
                 let buttonCenter = document.convert(
                     NSPoint(x: block.copyMarkdownButton.bounds.midX, y: block.copyMarkdownButton.bounds.midY),
                     from: block.copyMarkdownButton
@@ -1748,8 +1910,8 @@ private final class BlockView: NSView {
         contentBottomConstraint.isActive = true
 
         NSLayoutConstraint.activate([
-            content.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            content.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            content.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.horizontalPadding),
+            content.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Metrics.horizontalPadding),
             content.topAnchor.constraint(equalTo: topAnchor),
             headerSpace.heightAnchor.constraint(equalTo: stickyHeader.heightAnchor),
             headerTopConstraint,
@@ -1809,7 +1971,7 @@ private final class BlockView: NSView {
         outputView.isHidden = !hasVisibleOutput
         let output = block.output.isEmpty ? Ansi.emptyAttributedOutput() : block.attributedOutput
         if block.outputRevision != renderedOutputRevision {
-            outputView.textStorage?.setAttributedString(output)
+            outputView.replaceOutput(with: output)
             resetOutputViewport()
             renderedOutputRevision = block.outputRevision
             needsOutputHeightMeasurement = true
@@ -1895,7 +2057,7 @@ private final class BlockView: NSView {
     override func layout() {
         super.layout()
         updateStickyHeader()
-        if abs(outputView.bounds.width - lastMeasuredOutputWidth) > 0.5 {
+        if needsOutputHeightMeasurement || abs(outputLayoutWidth - lastMeasuredOutputWidth) > 0.5 {
             needsOutputHeightMeasurement = true
             updateOutputHeight()
         }
@@ -1923,7 +2085,7 @@ private final class BlockView: NSView {
         }
     }
 
-    fileprivate func updateStickyHeader() {
+    @objc fileprivate func updateStickyHeader() {
         guard let scrollView = enclosingScrollView else { return }
         let clipView = scrollView.contentView
         let viewportTop = convert(
@@ -1931,7 +2093,8 @@ private final class BlockView: NSView {
             from: clipView
         ).y
         // Keep the header inside its own block so the next command pushes it away.
-        let offset = min(max(0, bounds.maxY - viewportTop), max(0, bounds.height - stickyHeader.bounds.height))
+        let offset = viewportTop < bounds.minY ? 0
+            : min(max(0, bounds.maxY - viewportTop), max(0, bounds.height - stickyHeader.bounds.height))
         if let header = metaLabel.superview {
             // Account for the pending sticky offset before Auto Layout moves the header.
             let row = convert(header.bounds, from: header)
@@ -1958,7 +2121,7 @@ private final class BlockView: NSView {
             headerTopConstraint.constant = offset
         }
         stickyHeader.isSticky = offset > 0
-        if offset > 0 && viewportTop >= bounds.minY {
+        if offset > 0 {
             if stickyHeaderMaterial == nil {
                 let material = TerminalBarMaterialView(frame: stickyHeader.bounds)
                 material.autoresizingMask = [.width, .height]
@@ -2015,6 +2178,15 @@ private final class BlockView: NSView {
         )
     }
 
+    // A newly replayed block may receive output before AppKit gives its text view
+    // a frame. Its eventual width is already fixed by the transcript constraints.
+    private var outputLayoutWidth: CGFloat {
+        if let width = section?.enclosingScrollView?.contentView.bounds.width, width > 0 {
+            return width - 2 * Metrics.horizontalPadding
+        }
+        return outputView.bounds.width
+    }
+
     private func updateOutputHeight() {
         guard let textContainer = outputView.textContainer,
               let layoutManager = outputView.layoutManager
@@ -2023,11 +2195,12 @@ private final class BlockView: NSView {
         }
         guard hasVisibleOutput else {
             outputHeightConstraint?.constant = 0
-            lastMeasuredOutputWidth = outputView.bounds.width
+            lastMeasuredOutputWidth = outputLayoutWidth
             needsOutputHeightMeasurement = false
             return
         }
-        let availableWidth = max(1, outputView.bounds.width)
+        let availableWidth = outputLayoutWidth
+        guard availableWidth > 0 else { return }
         guard needsOutputHeightMeasurement || abs(availableWidth - lastMeasuredOutputWidth) > 0.5 else {
             return
         }
@@ -2059,7 +2232,7 @@ private final class BlockView: NSView {
         let textColor = NSColor(calibratedWhite: 0.10, alpha: 1)
         let highlightColor = NSColor.findHighlightColor
         commandLabel.attributedStringValue = normalCommandAttributedString(lastBlock.command)
-        outputView.textStorage?.setAttributedString(lastBlock.attributedOutput)
+        outputView.replaceOutput(with: lastBlock.attributedOutput)
         var reticuleRect: NSRect?
         switch target {
         case .command:
@@ -2079,7 +2252,7 @@ private final class BlockView: NSView {
                     .backgroundColor: highlightColor,
                     .foregroundColor: textColor
                 ], range: range)
-                outputView.textStorage?.setAttributedString(output)
+                outputView.replaceOutput(with: output)
                 reticuleRect = outputRect(for: range)
             }
         }
@@ -3152,6 +3325,11 @@ private final class TerminalTab: NSObject {
         updateScrollToBottomButton()
     }
 
+    @objc private func documentFrameChanged() {
+        scrollView.scheduleVisibilityUpdate()
+        updateScrollToBottomButton()
+    }
+
     @objc private func updateScrollToBottomButton() {
         scrollToBottomButton.isHidden = isScrolledToBottom
     }
@@ -3206,7 +3384,7 @@ private final class TerminalTab: NSObject {
         )
         documentView.postsFrameChangedNotifications = true
         NotificationCenter.default.addObserver(
-            self, selector: #selector(updateScrollToBottomButton),
+            self, selector: #selector(documentFrameChanged),
             name: NSView.frameDidChangeNotification, object: documentView
         )
 
@@ -4263,6 +4441,58 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
         return false
     }
 
+    static func historyViewportSelfTest() async -> Bool {
+        let controller = TerminalViewController(restoresPersistedWindow: false)
+        let tab = TerminalTab(title: "History", delegate: controller)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 450),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = tab.rootView
+        tab.rootView.layoutSubtreeIfNeeded()
+        let output = String(repeating: "wrapped output ", count: 10)
+        var targetID: UUID?
+        for index in 0..<96 {
+            let block = TerminalBlock(id: UUID(), command: "command " + String(index), cwd: "/tmp",
+                startedAt: Date(), finishedAt: Date(), output: output,
+                attributedOutput: NSAttributedString(string: output), outputRevision: 1, state: .completed(0))
+            controller.addBlockView(block, to: tab)
+            if index == 35 { targetID = block.id }
+        }
+        guard let document = tab.scrollView.documentView, let targetID,
+              let target = tab.blockViews[targetID] else { return false }
+        let clip = tab.scrollView.contentView
+        func settle() async {
+            for _ in 0..<3 {
+                tab.rootView.layoutSubtreeIfNeeded()
+                await Task.yield()
+            }
+        }
+        await settle()
+        tab.scrollToBottom()
+        await settle()
+        let height = document.bounds.height
+        guard target.window == nil, tab.scrollView.sections.last?.content.window === window else { return false }
+        tab.findResults = [FindResult(blockID: targetID, target: .command, range: NSRange(location: 0, length: 7))]
+        tab.findResultIndex = 0
+        controller.applyFindSelection(in: tab, bounce: false, scroll: true)
+        await settle()
+        guard target.window === window, document.convert(target.bounds, from: target).intersects(clip.bounds),
+              abs(document.bounds.height - height) < 1 else { return false }
+        clip.scroll(to: .zero)
+        await settle()
+        guard target.window == nil, abs(document.bounds.height - height) < 1 else { return false }
+        controller.applyFindSelection(in: tab, bounce: false, scroll: true)
+        await settle()
+        let targetTop = document.convert(target.bounds, from: target).minY
+        clip.scroll(to: NSPoint(x: 0, y: targetTop + 4))
+        window.setContentSize(NSSize(width: 320, height: 450))
+        await settle()
+        guard abs(clip.bounds.minY - document.convert(target.bounds, from: target).minY - 4) < 1 else { return false }
+        controller.applyFindSelection(in: tab, bounce: false, scroll: true)
+        await settle()
+        return document.bounds.height > height && target.window === window
+            && document.convert(target.bounds, from: target).intersects(clip.bounds)
+    }
+
     static func outputScrollingSelfTest(startsAtBottom: Bool, smallScroll: Bool = false) async -> Bool {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -5206,6 +5436,10 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
         }
         for (blockID, blockView) in tab.blockViews {
             if blockID == selectedResult?.blockID {
+                if let section = blockView.section, section.content.superview == nil {
+                    tab.scrollView.mount(section)
+                    tab.rootView.layoutSubtreeIfNeeded()
+                }
                 blockView.setFindSelection(
                     target: selectedResult?.target,
                     range: selectedResult?.range,
@@ -5259,7 +5493,7 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
         })
 
         tab.commandLifecycle.apply(.clearTranscript(keeping: blockIDsToKeep))
-        tab.scrollView.blocks.removeAll()
+        tab.scrollView.resetSections()
         tab.blockViews.removeAll()
         rebuildBlockViews(for: tab)
         updateFindResults(in: tab, bounce: false)
@@ -5963,7 +6197,7 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
 
     private func resetTranscriptViews(for tab: TerminalTab) {
         tab.commandSeparator.blockAbove = nil
-        tab.scrollView.blocks.removeAll()
+        tab.scrollView.resetSections()
         tab.blockViews.removeAll()
         for view in tab.stackView.arrangedSubviews {
             tab.stackView.removeArrangedSubview(view)
@@ -7756,11 +7990,21 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
 
     private func addBlockView(_ block: TerminalBlock, to tab: TerminalTab) {
         let wasAtBottom = tab.isScrolledToBottom
+        let section: TranscriptSectionView
+        if let last = tab.scrollView.sections.last, last.blocks.count < TranscriptSectionView.capacity {
+            section = last
+        } else {
+            section = TranscriptSectionView()
+            tab.stackView.addArrangedSubview(section)
+            section.widthAnchor.constraint(equalTo: tab.stackView.widthAnchor).isActive = true
+            tab.scrollView.append(section)
+        }
         let separator = SeparatorView()
-        tab.stackView.addArrangedSubview(separator)
-        separator.widthAnchor.constraint(equalTo: tab.stackView.widthAnchor).isActive = true
+        section.content.addArrangedSubview(separator)
+        separator.widthAnchor.constraint(equalTo: section.content.widthAnchor).isActive = true
 
         let blockView = BlockView()
+        blockView.section = section
         blockView.usesPortalMaterials = standalone
         let previousBlock = tab.commandSeparator.blockAbove
         separator.blockAbove = previousBlock
@@ -7785,10 +8029,10 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
             guard let self, let tab, let blockView else { return false }
             return self.handleTerminalMouseEvent(event, at: point, in: blockView, blockID: block.id, tab: tab)
         }
-        tab.stackView.addArrangedSubview(blockView)
+        section.content.addArrangedSubview(blockView)
         blockView.translatesAutoresizingMaskIntoConstraints = false
-        blockView.widthAnchor.constraint(equalTo: tab.stackView.widthAnchor).isActive = true
-        tab.scrollView.blocks.append(blockView)
+        blockView.widthAnchor.constraint(equalTo: section.content.widthAnchor).isActive = true
+        section.blocks.append(blockView)
         tab.blockViews[block.id] = blockView
         if tab.isFindMode {
             updateFindResults(in: tab, bounce: false)
@@ -7887,7 +8131,10 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
         let document = tab.scrollView.documentView
         let previousHeight = document?.bounds.height
         ensureBlockView(for: blockID, in: tab)
-        tab.blockViews[blockID]?.update(with: block)
+        if let blockView = tab.blockViews[blockID] {
+            if let section = blockView.section { tab.scrollView.mount(section) }
+            blockView.update(with: block)
+        }
         if wasAtBottom {
             document?.layoutSubtreeIfNeeded()
             // Unchanged output must not interrupt an upward scroll.

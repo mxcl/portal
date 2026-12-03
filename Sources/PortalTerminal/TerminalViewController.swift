@@ -879,6 +879,50 @@ final class TahoeGlassRootView: NSView {
 
 }
 
+private final class TranscriptScrollView: NSScrollView {
+    // Command order is also vertical order in the flipped transcript document.
+    var blocks: [BlockView] = []
+    private weak var previousBlock: BlockView?
+    private weak var previousNeighbor: BlockView?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(updateHeaders),
+            name: NSView.boundsDidChangeNotification, object: contentView)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    @objc private func updateHeaders() {
+        guard let documentView, !blocks.isEmpty else { return }
+        let top = documentView.convert(NSPoint(x: 0, y: contentView.bounds.minY + contentInsets.top),
+                                       from: contentView).y
+        var low = 0
+        var high = blocks.count
+        while low < high {
+            let mid = low + (high - low) / 2
+            let block = blocks[mid]
+            if documentView.convert(block.bounds, from: block).maxY < top {
+                low = mid + 1
+            } else {
+                high = mid
+            }
+        }
+        let index = min(low, blocks.count - 1)
+        let current = blocks[index]
+        // The next header may already overlap the titlebar while it pushes this one away.
+        let neighbor = index + 1 < blocks.count ? blocks[index + 1] : nil
+        for old in [previousBlock, previousNeighbor].compactMap({ $0 }) where old !== current && old !== neighbor {
+            old.updateStickyHeader()
+        }
+        previousBlock = current
+        previousNeighbor = neighbor
+        current.updateStickyHeader()
+        neighbor?.updateStickyHeader()
+    }
+}
+
 private final class FlippedDocumentView: NSView {
     override var isFlipped: Bool { true }
 }
@@ -1088,7 +1132,8 @@ final class BlockOutputTextView: NSTextView {
                 .contains(point) else { return nil }
         let index = layoutManager.characterIndexForGlyph(at: glyph)
         var range = NSRange()
-        guard index < textStorage.length, textStorage.attribute(.link, at: index, longestEffectiveRange: &range,
+        guard index < textStorage.length, textStorage.attribute(.link, at: index, effectiveRange: nil) != nil,
+              textStorage.attribute(.link, at: index, longestEffectiveRange: &range,
             in: NSRange(location: 0, length: textStorage.length)) != nil else { return nil }
         return range
     }
@@ -1319,7 +1364,7 @@ private final class BlockView: NSView {
     }
 
     private let stickyHeader = StickyBlockHeaderView()
-    private let stickyHeaderMaterial = TerminalBarMaterialView()
+    private var stickyHeaderMaterial: TerminalBarMaterialView?
     private var headerTopConstraint: NSLayoutConstraint!
     private var metadataLeadingConstraint: NSLayoutConstraint!
     private var metadataTopConstraint: NSLayoutConstraint!
@@ -1346,7 +1391,7 @@ private final class BlockView: NSView {
     private var findSelectionRange: NSRange?
 
     static func findScrollClearanceSelfTest(topInset: CGFloat, startingOffset: CGFloat) -> Bool {
-        let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
+        let scrollView = TranscriptScrollView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
         let document = FlippedDocumentView(frame: NSRect(x: 0, y: 0, width: 600, height: 2_400))
         scrollView.documentView = document
         scrollView.automaticallyAdjustsContentInsets = false
@@ -1354,6 +1399,7 @@ private final class BlockView: NSView {
         scrollView.contentView.postsBoundsChangedNotifications = true
         let view = BlockView(frame: NSRect(x: 0, y: 200, width: 600, height: 1_600))
         document.addSubview(view)
+        scrollView.blocks = [view]
         let output = (0..<80).map { "output line \($0)\n" }.joined()
         view.update(with: TerminalBlock(
             id: UUID(), command: "print output", cwd: "/tmp", startedAt: Date(), finishedAt: Date(),
@@ -1380,7 +1426,7 @@ private final class BlockView: NSView {
     }
 
     static func stickyHeaderSelfTest() async -> Bool {
-        let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
+        let scrollView = TranscriptScrollView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
         let document = FlippedDocumentView(frame: NSRect(x: 0, y: 0, width: 600, height: 1_200))
         scrollView.documentView = document
         scrollView.automaticallyAdjustsContentInsets = false
@@ -1388,6 +1434,7 @@ private final class BlockView: NSView {
         let block = BlockView(frame: NSRect(x: 0, y: 0, width: 600, height: 600))
         block.commandLabel.stringValue = "printf 'long output'"
         document.addSubview(block)
+        scrollView.blocks = [block]
         block.layoutSubtreeIfNeeded()
         let outputFrame = block.outputView.frame
         let commandFrame = block.commandLabel.frame
@@ -1503,10 +1550,13 @@ private final class BlockView: NSView {
             for scrollY: CGFloat in [100, -100] {
                 scrollView.contentView.scroll(to: NSPoint(x: 0, y: scrollY))
                 block.layoutSubtreeIfNeeded()
-                guard block.stickyHeaderMaterial.isHidden == (scrollY < 0),
-                      block.stickyHeaderMaterial.style == .regular,
-                      block.stickyHeaderMaterial.tintColor == (name == .darkAqua ? NSColor.black.withAlphaComponent(0.2) : nil),
-                      block.stickyHeaderMaterial.frame == block.stickyHeader.bounds else { return false }
+                if scrollY < 0 {
+                    guard block.stickyHeaderMaterial == nil else { return false }
+                } else {
+                    guard let material = block.stickyHeaderMaterial, material.style == .regular,
+                          material.tintColor == (name == .darkAqua ? NSColor.black.withAlphaComponent(0.2) : nil),
+                          material.frame == block.stickyHeader.bounds else { return false }
+                }
             }
         }
         return true
@@ -1673,9 +1723,6 @@ private final class BlockView: NSView {
 
         stickyHeader.translatesAutoresizingMaskIntoConstraints = false
         stickyHeader.wantsLayer = true
-        stickyHeaderMaterial.isHidden = true
-        stickyHeaderMaterial.autoresizingMask = [.width, .height]
-        stickyHeader.addSubview(stickyHeaderMaterial)
         stickyHeader.addSubview(header)
         stickyHeader.addSubview(commandLabel)
         let headerSpace = NSView()
@@ -1690,10 +1737,6 @@ private final class BlockView: NSView {
         headerTopConstraint = stickyHeader.topAnchor.constraint(equalTo: topAnchor)
         metadataLeadingConstraint = metaLabel.leadingAnchor.constraint(equalTo: header.leadingAnchor)
         metadataTopConstraint = metaLabel.topAnchor.constraint(equalTo: header.topAnchor)
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(scrollBoundsChanged(_:)),
-            name: NSView.boundsDidChangeNotification, object: nil
-        )
 
         let outputHeightConstraint = outputView.heightAnchor.constraint(equalToConstant: 0)
         self.outputHeightConstraint = outputHeightConstraint
@@ -1880,14 +1923,7 @@ private final class BlockView: NSView {
         }
     }
 
-    @objc private func scrollBoundsChanged(_ notification: Notification) {
-        guard let clipView = notification.object as? NSClipView,
-              clipView === enclosingScrollView?.contentView else { return }
-        // AppKit can apply these constraint changes together in its next layout pass.
-        updateStickyHeader()
-    }
-
-    private func updateStickyHeader() {
+    fileprivate func updateStickyHeader() {
         guard let scrollView = enclosingScrollView else { return }
         let clipView = scrollView.contentView
         let viewportTop = convert(
@@ -1922,7 +1958,17 @@ private final class BlockView: NSView {
             headerTopConstraint.constant = offset
         }
         stickyHeader.isSticky = offset > 0
-        stickyHeaderMaterial.isHidden = offset <= 0
+        if offset > 0 && viewportTop >= bounds.minY {
+            if stickyHeaderMaterial == nil {
+                let material = TerminalBarMaterialView(frame: stickyHeader.bounds)
+                material.autoresizingMask = [.width, .height]
+                stickyHeader.addSubview(material, positioned: .below, relativeTo: nil)
+                stickyHeaderMaterial = material
+            }
+        } else if let material = stickyHeaderMaterial {
+            material.removeFromSuperview()
+            stickyHeaderMaterial = nil
+        }
         scrollToTopButton.isHidden = offset <= 0
     }
 
@@ -2995,7 +3041,7 @@ private final class TerminalTab: NSObject {
     let commandLifecycle: CommandLifecycle
     let outputProcessor = TerminalOutputProcessor()
     let rootView = TerminalTabRootView()
-    let scrollView = NSScrollView()
+    let scrollView = TranscriptScrollView()
     let stackView = NSStackView()
     let sessionPickerView = SessionPickerView()
     let sessionPickerStack = NSStackView()
@@ -5213,6 +5259,7 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
         })
 
         tab.commandLifecycle.apply(.clearTranscript(keeping: blockIDsToKeep))
+        tab.scrollView.blocks.removeAll()
         tab.blockViews.removeAll()
         rebuildBlockViews(for: tab)
         updateFindResults(in: tab, bounce: false)
@@ -5916,6 +5963,7 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
 
     private func resetTranscriptViews(for tab: TerminalTab) {
         tab.commandSeparator.blockAbove = nil
+        tab.scrollView.blocks.removeAll()
         tab.blockViews.removeAll()
         for view in tab.stackView.arrangedSubviews {
             tab.stackView.removeArrangedSubview(view)
@@ -7740,6 +7788,7 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
         tab.stackView.addArrangedSubview(blockView)
         blockView.translatesAutoresizingMaskIntoConstraints = false
         blockView.widthAnchor.constraint(equalTo: tab.stackView.widthAnchor).isActive = true
+        tab.scrollView.blocks.append(blockView)
         tab.blockViews[block.id] = blockView
         if tab.isFindMode {
             updateFindResults(in: tab, bounce: false)

@@ -185,11 +185,17 @@ public struct Repository: Equatable {
             at: root, includingPropertiesForKeys: [.isDirectoryKey],
             options: [.skipsHiddenFiles]
         )
+        // Git can also discover an enclosing repository from a plain directory.
+        // Resolve that case once for all children without their own Git markers.
+        lazy var enclosingRepository = Git.succeeds(["-C", root.path, "rev-parse", "--git-dir"])
         return try children.compactMap { child in
             let name = child.lastPathComponent.precomposedStringWithCanonicalMapping
             guard !ProjectRename.isRetiredOrSuspended(name, records: access.records),
                   names?.contains(name) ?? true,
                   (try? child.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true,
+                  FileManager.default.fileExists(atPath: child.appendingPathComponent(".git").path) ||
+                      FileManager.default.fileExists(atPath: child.appendingPathComponent("HEAD").path) ||
+                      enclosingRepository,
                   Git.succeeds(["-C", child.path, "rev-parse", "--git-dir"]),
                   (try? Validator.project(name)) != nil else { return nil }
             let repository = Repository(name: name, url: child)

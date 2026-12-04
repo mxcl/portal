@@ -196,10 +196,10 @@ public struct Repository: Equatable {
                   FileManager.default.fileExists(atPath: child.appendingPathComponent(".git").path) ||
                       FileManager.default.fileExists(atPath: child.appendingPathComponent("HEAD").path) ||
                       enclosingRepository,
-                  Git.succeeds(["-C", child.path, "rev-parse", "--git-dir"]),
-                  (try? Validator.project(name)) != nil else { return nil }
+                  (try? Validator.project(name)) != nil,
+                  let gitDirectory = try? Git.text(["-C", child.path, "rev-parse", "--path-format=absolute", "--git-dir"]) else { return nil }
             let repository = Repository(name: name, url: child)
-            _ = try repository.projectID()
+            _ = try repository.readOrCreateProjectID(in: URL(fileURLWithPath: gitDirectory, isDirectory: true))
             return repository
         }.sorted { $0.name < $1.name }
     }

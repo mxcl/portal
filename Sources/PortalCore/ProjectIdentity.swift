@@ -12,7 +12,10 @@ extension Repository {
     public func projectID(adopting expected: String? = nil) throws -> String {
         if let expected { try Validator.projectID(expected) }
         let path = try Git.text(["-C", url.path, "rev-parse", "--path-format=absolute", "--git-dir"])
-        let directory = URL(fileURLWithPath: path, isDirectory: true)
+        return try readOrCreateProjectID(in: URL(fileURLWithPath: path, isDirectory: true), adopting: expected)
+    }
+
+    func readOrCreateProjectID(in directory: URL, adopting expected: String? = nil) throws -> String {
         let descriptor = open(directory.appendingPathComponent("portal-identity.lock").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
         guard descriptor >= 0 else { throw SyncError.invalidConfiguration("Cannot lock project identity: \(url.path)") }
         defer { close(descriptor) }

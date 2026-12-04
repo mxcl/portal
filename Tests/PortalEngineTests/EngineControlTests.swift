@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import Testing
 @testable import PortalCore
@@ -236,6 +237,11 @@ func daemonBackupProgress() throws {
         try BackupControlConnection.send(BackupProgress(project: "project", phase: phase), to: pipe.fileHandleForWriting)
         let event = try BackupControlConnection.receive(BackupProgress.self, from: pipe.fileHandleForReading).checked()
         model.recordBackupProgress(event)
+        var publishedDuplicate = false
+        let observation = model.objectWillChange.sink { publishedDuplicate = true }
+        model.recordBackupProgress(event)
+        observation.cancel()
+        #expect(!publishedDuplicate)
         model.appendLogs(Data("[portald] arbitrary diagnostic text\n".utf8), host: "Backup on Mac")
         #expect(model.snapshot().backupTransferring?["project"] == (phase == .transferring))
     }

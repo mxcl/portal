@@ -924,11 +924,14 @@ public final class EngineModel: ObservableObject {
 
     func recordBackupProgress(_ event: BackupProgress) {
         if event.phase == .failed {
-            backupTransferring.removeAll()
+            guard !backupTransferring.isEmpty || backupProgressError != event.failure else { return }
             backupProgressError = event.failure
+            backupTransferring.removeAll()
         } else if let project = event.project {
+            let transferring = event.phase == .transferring
+            guard backupTransferring[project] != transferring || backupProgressError != nil else { return }
             backupProgressError = nil
-            backupTransferring[project] = event.phase == .transferring
+            backupTransferring[project] = transferring
         }
     }
 

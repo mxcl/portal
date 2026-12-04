@@ -1,3 +1,26 @@
+# Sync worker measurements — December 4, 2026
+
+A sample of the installed Menu Helper’s backup worker showed it running Git for
+catalog discovery and watcher registration across projects. The two-daemon
+benchmark below compares debug builds from `6f370ff` and `3ea1d0e` on this Mac.
+Git system and user configuration were disabled for both runs.
+
+| Workload | Git launches before → after | Worker and child CPU before → after |
+| --- | ---: | ---: |
+| Six seconds idle | 0 → 0 | <0.001 s → <0.001 s |
+| 24 unrelated writes | 0 → 0 | 0.002 s → 0.001 s |
+| 24 index timestamp changes, no ref updates | 86 → 0 | 0.920 s → 0.001 s |
+| Three replicated commits | 66 → 57 | 0.711 s → 0.565 s |
+
+All three commits reached the peer. The measurements cover one run per build
+with one selected repository and exclude the menu UI. Activity Monitor’s
+rolling 12-hour score needs a separate observation on the installed app.
+
+```sh
+swift build --product portald
+GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 python3 scripts/measure-sync-cpu.py .build/debug/portald --check
+```
+
 # CPU measurements — September 23, 2026
 
 Compared release builds of baseline `975ea44` and `codex/cpu-battery` on an Apple

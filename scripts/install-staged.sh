@@ -148,6 +148,9 @@ if launchctl print "$menu_service" >/dev/null 2>&1; then
 fi
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$target_app"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$target_terminal"
+if [[ "$(/usr/bin/osascript -l JavaScript "$target_app/Contents/Resources/migrate-stargate-dock-pin.js" "$target_app")" == updated ]]; then
+  killall -u "$(id -un)" Dock 2>/dev/null || true
+fi
 # open forwards its environment to the app (and its terminal sessions).
 # Allow only normal login essentials, never the deploying agent's environment.
 /usr/bin/env -i HOME="$HOME" USER="$USER" LOGNAME="$LOGNAME" \

@@ -69,6 +69,7 @@ SH
 chmod 755 "$app/Contents/Resources/gitinuum"
 cp "$repo_dir/app/session-icon.png" "$app/Contents/Resources/session-icon.png"
 cp "$repo_dir/app/session-icon.png" "$menu/Contents/Resources/session-icon.png"
+install -m 644 "$repo_dir/scripts/migrate-stargate-dock-pin.js" "$app/Contents/Resources/migrate-stargate-dock-pin.js"
 install -m 755 "$repo_dir/app/install-portal.command" "$app/Contents/Resources/install-portal.command"
 cp "$build_dir/PortalMenuBar" "$menu/Contents/MacOS/PortalMenuBar"
 cp "$repo_dir/app/Info.plist" "$app/Contents/Info.plist"

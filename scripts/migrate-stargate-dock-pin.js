@@ -28,7 +28,7 @@ function run([appPath]) {
     }
     if (changed) {
         defaults.setObjectForKey(updated, 'persistent-apps')
-        if (!defaults.synchronize()) throw Error('Could not save the Stargate Dock pin')
+        if (!defaults.synchronize) throw Error('Could not save the Stargate Dock pin')
         return 'updated'
     }
 }

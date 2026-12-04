@@ -3,7 +3,7 @@ set -euo pipefail
 
 staged_app="${1:?staged app required}"
 backup_app="${2:?backup app required}"
-target_app="/Applications/Portal Hub.app"
+target_app="/Applications/Stargate.app"
 
 staged_terminal="${3:?staged terminal required}"
 backup_terminal="${4:?backup terminal required}"
@@ -18,10 +18,28 @@ target_terminal="/Applications/Portal.app"
 /usr/bin/codesign --verify --deep --strict "$staged_app"
 /usr/bin/codesign --verify --deep --strict "$staged_terminal"
 
+legacy_app="/Applications/Portal Hub.app"
+legacy_backup="${backup_app}.legacy"
+[[ ! -e "$legacy_backup" ]]
+if [[ -L "$legacy_app" ]]; then
+  [[ "$(readlink "$legacy_app")" == "$target_app" ]]
+elif [[ -e "$legacy_app" ]]; then
+  [[ "$(plutil -extract CFBundleIdentifier raw "$legacy_app/Contents/Info.plist")" == dev.mxcl.portal ]]
+fi
+
+linked_legacy=false
+if [[ -e "$target_app" ]]; then
+  [[ ! -L "$target_app" && "$(plutil -extract CFBundleIdentifier raw "$target_app/Contents/Info.plist")" == dev.mxcl.portal ]] || {
+    echo "Another application occupies $target_app" >&2
+    exit 1
+  }
+fi
 installed_app=false
 installed_terminal=false
 # shellcheck disable=SC2329 # invoked by the EXIT trap
 restore() {
+  if $linked_legacy; then rm "$legacy_app"; fi
+  if [[ -d "$legacy_backup" ]]; then mv "$legacy_backup" "$legacy_app"; fi
   if $installed_app; then rm -rf "$target_app"; fi
   if $installed_terminal; then rm -rf "$target_terminal"; fi
   if [[ -d "$backup_app" ]]; then mv "$backup_app" "$target_app"; fi
@@ -79,6 +97,7 @@ if path.exists():
     changed = False
     for host in config.get("hosts", []):
         old = host.get("executable", "")
+        # Remote Macs can still be running the pre-Stargate release.
         new = old.replace("/Applications/Portal.app/Contents/Resources/", "/Applications/Portal Hub.app/Contents/Resources/")
         if new.endswith("/.local/bin/gitinuumd") or new.endswith("/.local/bin/git-sync"):
             new = new.rsplit("/", 1)[0] + "/portald"
@@ -92,11 +111,20 @@ if path.exists():
         temporary.replace(path)
 PYCONFIG
 
+if [[ -d "$legacy_app" && ! -L "$legacy_app" ]]; then
+  mv "$legacy_app" "$legacy_backup"
+fi
 if [[ -d "$target_app" ]]; then
   mv "$target_app" "$backup_app"
 fi
 mv "$staged_app" "$target_app"
 installed_app=true
+# Existing peers and SSH authorized commands may still use the previous bundle path.
+if [[ ! -L "$legacy_app" ]]; then
+  ln -s "$target_app" "$legacy_app"
+  linked_legacy=true
+  chflags -h hidden "$legacy_app"
+fi
 if [[ -d "$target_terminal" ]]; then
   mv "$target_terminal" "$backup_terminal"
 fi
@@ -110,7 +138,7 @@ if [[ -L "$cli_link" && "$(readlink "$cli_link")" == "$target_app/Contents/Resou
   rm "$cli_link"
 fi
 
-rm -rf "$backup_app" "$backup_terminal"
+rm -rf "$backup_app" "$backup_terminal" "$legacy_backup"
 trap - EXIT
 # A registered login item can respawn while the old bundle is being replaced.
 # Restart it after the swap so it cannot keep running the deleted executable.

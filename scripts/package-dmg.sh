@@ -6,9 +6,9 @@ output=${2:?output directory required}
 identity=${PORTAL_SIGNING_IDENTITY:-${GIT_SYNC_SIGNING_IDENTITY:-"Developer ID Application: Max Howell (ZU76A67LGU)"}}
 stage=$(mktemp -d "${TMPDIR:-/tmp}/portal-dmg.XXXXXX")
 trap 'rm -rf "$stage"' EXIT HUP INT TERM
-version=$(plutil -extract CFBundleShortVersionString raw "$apps/Portal Hub.app/Contents/Info.plist")
+version=$(plutil -extract CFBundleShortVersionString raw "$apps/Stargate.app/Contents/Info.plist")
 mkdir -p "$output"
-for name in 'Portal Hub' 'Portal'; do
+for name in 'Stargate' 'Portal'; do
   codesign --verify --deep --strict "$apps/$name.app"
   test "$(plutil -extract CFBundleShortVersionString raw "$apps/$name.app/Contents/Info.plist")" = "$version"
   mkdir "$stage/$name"

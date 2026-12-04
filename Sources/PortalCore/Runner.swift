@@ -63,7 +63,7 @@ public enum Runner {
         try Validator.project(repository)
         let data = try runRemote(configuration, arguments: ["project-search", "--root", configuration.remoteRoot,
             "--repository", repository, "--query", query, "--search-version", String(RepositorySearchReply.currentVersion)],
-            failure: "Search unavailable on this host; update Portal if needed")
+            failure: "Search unavailable on this host; update Stargate if needed")
         return try JSONDecoder().decode(RepositorySearchReply.self, from: data).checked()
     }
 
@@ -84,7 +84,7 @@ public enum Runner {
             configuration,
             arguments: ["project-content", "--root", configuration.remoteRoot,
                         "--repository", repository] + (showAuxiliaryHistory ? ["--show-auxiliary-history"] : []),
-            failure: "Could not read \(repository) on the peer. Update Portal on that host if remote browsing is unavailable"
+            failure: "Could not read \(repository) on the peer. Update Stargate on that host if remote browsing is unavailable"
         )
         return try JSONDecoder().decode(RepositoryContent.self, from: data)
     }
@@ -93,7 +93,7 @@ public enum Runner {
         try configuration.validate()
         try Validator.project(repository)
         let data = try runRemote(configuration, arguments: ["project-staging", "--root", configuration.remoteRoot,
-            "--repository", repository], failure: "Could not read staging; update Portal on the peer if needed")
+            "--repository", repository], failure: "Could not read staging; update Stargate on the peer if needed")
         return try JSONDecoder().decode(RepositorySnapshot.self, from: data)
     }
 
@@ -107,7 +107,7 @@ public enum Runner {
             arguments: ["project-diff", "--root", configuration.remoteRoot,
                         "--repository", repository] + (oid.map { ["--oid", $0] }
                             ?? ["--working-changes"] + (staged ? ["--staged"] : [])),
-            failure: "Could not read the diff on the peer. Update Portal on that host if remote browsing is unavailable"
+            failure: "Could not read the diff on the peer. Update Stargate on that host if remote browsing is unavailable"
         )
         return String(decoding: data, as: UTF8.self)
     }
@@ -134,7 +134,7 @@ public enum Runner {
                     _ = try runRemote(
                         configuration,
                         arguments: ["check-backup"],
-                        failure: "Portal on \(configuration.remoteMachine ?? configuration.peer) is not accepting backups. On that Mac, choose a destination in the Backup tab and start sync"
+                        failure: "Stargate on \(configuration.remoteMachine ?? configuration.peer) is not accepting backups. On that Mac, choose a destination in the Backup tab and start sync"
                     )
                 }
                 var arguments = isBackup ? ["relay-backup"]
@@ -207,14 +207,14 @@ public enum Runner {
             (error.domain == NSCocoaErrorDomain &&
              [NSFileReadNoPermissionError, NSFileWriteNoPermissionError].contains(error.code)) ||
             (error.domain == NSPOSIXErrorDomain && [Int(EPERM), Int(EACCES)].contains(error.code)) {
-            var message = "Portal cannot access the backup destination: \(root.path)."
+            var message = "Stargate cannot access the backup destination: \(root.path)."
             #if os(macOS)
             // TCC has no API to request a previously denied Files & Folders permission again.
             message += " Open System Settings > Privacy & Security > Files & Folders, "
-                + "expand Portal, and enable access to the destination "
+                + "expand Stargate, and enable access to the destination "
                 + "(Removable Volumes for an external drive, or Network Volumes for a network drive). "
-                + "If that option is unavailable, allow Portal in Privacy & Security > Full Disk Access. "
-                + "Then quit and reopen Portal Hub."
+                + "If that option is unavailable, allow Stargate in Privacy & Security > Full Disk Access. "
+                + "Then quit and reopen Stargate."
             #endif
             message += " Also check that your account has read and write permission for this folder."
             throw SyncError.invalidConfiguration(message)
@@ -268,7 +268,7 @@ public enum Runner {
             return try JSONDecoder().decode(RepositoryContent.self, from: data)
         } catch {
             throw SyncError.invalidConfiguration(
-                "Could not read \(name) from the backup host. Update Portal on that host if remote browsing is unavailable: \(error)"
+                "Could not read \(name) from the backup host. Update Stargate on that host if remote browsing is unavailable: \(error)"
             )
         }
     }
@@ -284,7 +284,7 @@ public enum Runner {
             ), as: UTF8.self)
         } catch {
             throw SyncError.invalidConfiguration(
-                "Could not read the commit diff from the backup host. Update Portal on that host if remote browsing is unavailable: \(error)"
+                "Could not read the commit diff from the backup host. Update Stargate on that host if remote browsing is unavailable: \(error)"
             )
         }
     }
@@ -362,7 +362,7 @@ public enum Runner {
         let transfer = try FileHandle(forReadingFrom: packet)
         defer { try? transfer.close() }
         let data = try runRemote(configuration, arguments: ["restore-project", "--root", configuration.remoteRoot],
-                                 failure: "Could not restore on the peer; update Portal on that computer if needed",
+                                 failure: "Could not restore on the peer; update Stargate on that computer if needed",
                                  input: transfer)
         return try JSONDecoder().decode(PeerProject.self, from: data)
     }

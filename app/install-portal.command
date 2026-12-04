@@ -5,7 +5,7 @@ export PATH
 
 resources=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 if [ ! -x "$resources/portal" ] || [ ! -x "$resources/portald" ]; then
-    echo "The bundled portal executable is missing. Reinstall Portal." >&2
+    echo "The bundled portal executable is missing. Reinstall Stargate." >&2
     exit 1
 fi
 

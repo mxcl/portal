@@ -42,7 +42,7 @@ actor RemoteEnrollment {
         host.address = address.isEmpty ? try vpnAddress() : address
         guard DiscoveryHost.isPrivateAddress(host.address) else { throw DirectoryError("Enter this Mac’s private VPN IP address.") }
         host.hostPublicKey = try String(contentsOfFile: "/etc/ssh/ssh_host_ed25519_key.pub", encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard FileManager.default.isExecutableFile(atPath: host.helperPath) else { throw DirectoryError("Install Portal in Applications first.") }
+        guard FileManager.default.isExecutableFile(atPath: host.helperPath) else { throw DirectoryError("Install Stargate in Applications first.") }
         let record = HostRegistration(host: host, owner: owner, token: token)
         if enable {
             try authorizeLocal(line: keyLine(token: token, owner: owner), enabled: true)
@@ -92,7 +92,7 @@ actor RemoteEnrollment {
         }
         if let tailscale = candidates.first(where: { $0.1.hasPrefix("100.") }) { return tailscale.1 }
         let tunnel = candidates.filter { $0.0.hasPrefix("utun") }.map(\.1)
-        guard tunnel.count == 1, let address = tunnel.first else { throw DirectoryError("Enter this Mac’s VPN IP address; Portal could not choose one automatically.") }
+        guard tunnel.count == 1, let address = tunnel.first else { throw DirectoryError("Enter this Mac’s VPN IP address; Stargate could not choose one automatically.") }
         return address
     }
     func enroll(alias: String, owner: String) throws -> HostRegistration {

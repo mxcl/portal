@@ -277,10 +277,10 @@ leaves the mirror intact and reports that branch data is still unavailable.
 Only the user's checkout action promotes a peer branch into a local branch.
 
 An optional backup selects one inspected host. The receiving host separately
-chooses a parent folder, distinct from its normal root, through Portal Hub.app.
+chooses a parent folder, distinct from its normal root, through Stargate.app.
 The menu helper owns an owner-only Unix socket and a receive-only session rooted at that
 user-selected folder. The SSH-launched helper only relays the framed byte stream
-to that socket, so macOS attributes destination access to Portal Hub.app rather
+to that socket, so macOS attributes destination access to Stargate.app rather
 than Remote Login. No network listener or additional credential is introduced.
 The endpoint accepts catalogs, objects, and ref snapshots but never advertises
 repositories or publishes its own refs back. Its ordering state has one writer
@@ -745,8 +745,8 @@ the pair under `~/.local/lib/portal/terminal`. macOS peers need the updated app.
 No helper is uploaded or installed automatically when a connection is opened.
 
 Validation: `swift test`, `cargo test --manifest-path TerminalHelpers/Cargo.toml`,
-`scripts/test-terminal-peer-authentication.sh /path/to/Portal Hub.app`, and
-`python3 scripts/test-terminal-sessions.py /path/to/Portal Hub.app` (or the Linux
+`scripts/test-terminal-peer-authentication.sh /path/to/Stargate.app`, and
+`python3 scripts/test-terminal-sessions.py /path/to/Stargate.app` (or the Linux
 helper directory). The session check exercises detach, continued execution,
 history replay, reattach and exit against both wire versions.
 

@@ -28,7 +28,7 @@ struct PortalApp: App {
     }
 
     var body: some Scene {
-        Window("Portal", id: "projects") {
+        Window("Stargate", id: "projects") {
             ProjectBrowserView(model: model)
                 .focusedSceneValue(\.paletteModel, model)
                 .background(GlobalShortcutReceiver(model: model))
@@ -654,7 +654,7 @@ final class AppModel: ObservableObject {
         helperAvailable = false
         helperError = nil
         guard embeddedHelperURL != nil else {
-            helperError = "The embedded Sync Helper is missing. Reinstall Portal."
+            helperError = "The embedded Sync Helper is missing. Reinstall Stargate."
             return
         }
         connecting = true
@@ -3043,13 +3043,13 @@ struct SettingsView: View {
                     Text("The projects folder and Git identity are fixed after setup.").foregroundStyle(.secondary)
                 }
                 Section("Startup") {
-                    Toggle("Launch Portal at login", isOn: Binding(get: { model.launchesAtLogin }, set: model.setLaunchAtLogin))
+                    Toggle("Launch Stargate at login", isOn: Binding(get: { model.launchesAtLogin }, set: model.setLaunchAtLogin))
                     if model.launchAtLoginRequiresApproval {
                         Button("Open Login Items…", action: model.openLoginItems)
                     }
                 }
                 Section("Keyboard Shortcut") {
-                    Toggle("Open Portal Hub with ⌘⌥`", isOn: Binding(
+                    Toggle("Open Stargate with ⌘⌥`", isOn: Binding(
                         get: { model.globalShortcutEnabled }, set: model.setGlobalShortcutEnabled
                     ))
                     Text("Available from any app while the menu bar helper is running.")
@@ -3068,7 +3068,7 @@ struct SettingsView: View {
                               NSWorkspace.shared.open(script) else {
                             let alert = NSAlert()
                             alert.messageText = "Could not open the command line installer"
-                            alert.informativeText = "Reinstall Portal and try again."
+                            alert.informativeText = "Reinstall Stargate and try again."
                             alert.runModal()
                             return
                         }
@@ -3222,7 +3222,7 @@ private struct RenameHostView: View {
         VStack(alignment: .leading) {
             Text("Rename Host").font(.title2.bold())
             TextField("Name", text: $model.hostNameDraft)
-            Text("This changes how the host appears in Portal, not its Git identity.")
+            Text("This changes how the host appears in Stargate, not its Git identity.")
                 .foregroundStyle(.secondary)
             if let error = model.hostError { Text(error).foregroundStyle(.red).textSelection(.enabled) }
             HStack {
@@ -3264,5 +3264,5 @@ private struct AddHostView: View {
 }
 #else
 import Foundation
-@main enum PortalApp { static func main() { print("Portal.app is available on macOS only") } }
+@main enum PortalApp { static func main() { print("Stargate.app is available on macOS only") } }
 #endif

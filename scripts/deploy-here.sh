@@ -12,14 +12,14 @@ local_terminal="/Applications/.portal-terminal.install.$revision-$$"
 terminal_backup="/Applications/.portal-terminal.previous.$revision-$$"
 trap 'rm -rf "$stage" "$local_stage" "$local_terminal"' EXIT
 
-"$repo/scripts/install.sh" "$stage/Portal Hub.app"
-/usr/bin/codesign --verify --deep --strict "$stage/Portal Hub.app"
-/usr/bin/ditto "$stage/Portal Hub.app" "$local_stage"
+"$repo/scripts/install.sh" "$stage/Stargate.app"
+/usr/bin/codesign --verify --deep --strict "$stage/Stargate.app"
+/usr/bin/ditto "$stage/Stargate.app" "$local_stage"
 /usr/bin/ditto "$stage/Portal.app" "$local_terminal"
 "$repo/scripts/install-staged.sh" "$local_stage" "$local_backup" "$local_terminal" "$terminal_backup"
 
-for executable in 'Portal Hub.app/Contents/MacOS/PortalApp' 'Portal Hub.app/Contents/Resources/portald' 'Portal Hub.app/Contents/Resources/portal' \
-  'Portal Hub.app/Contents/Library/LoginItems/Portal Menu Helper.app/Contents/MacOS/PortalMenuBar' \
+for executable in 'Stargate.app/Contents/MacOS/PortalApp' 'Stargate.app/Contents/Resources/portald' 'Stargate.app/Contents/Resources/portal' \
+  'Stargate.app/Contents/Library/LoginItems/Portal Menu Helper.app/Contents/MacOS/PortalMenuBar' \
   'Portal.app/Contents/MacOS/PortalTerminalApp'; do
   expected_hash="$(shasum -a 256 "$stage/$executable" | awk '{print $1}')"
   installed_hash="$(shasum -a 256 "/Applications/$executable" | awk '{print $1}')"

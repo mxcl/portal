@@ -12,7 +12,7 @@ Run the repository's local deployment script:
 ```
 
 The script uses `scripts/install.sh` to build and sign both release apps, then
-`scripts/install-staged.sh` to replace `/Applications/Portal Hub.app` and `/Applications/Portal.app` and restart
+`scripts/install-staged.sh` to replace `/Applications/Stargate.app` and `/Applications/Portal.app` and restart
 the app and its menu helper. It verifies all five installed executables against
 the built bundle. It does not contact the other Mac or atlas, or require the
 Linux toolchain or SDK.
@@ -30,5 +30,5 @@ command and retain any installer backup; do not clear caches, install toolchains
 or change signing settings.
 
 After deployment, verify bundle IDs and signatures, helper processes, and peer connectivity.
-Saved Mac daemon paths must point to `/Applications/Portal Hub.app/Contents/Resources/portald`;
+Saved Mac daemon paths must point to `/Applications/Stargate.app/Contents/Resources/portald`;
 Linux paths should point to `~/.local/bin/portald`. Preserve live terminal session helpers.

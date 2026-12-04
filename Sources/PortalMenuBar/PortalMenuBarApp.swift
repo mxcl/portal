@@ -63,13 +63,13 @@ private final class MenuBarIcon {
         unreadState = hasUnreadNotifications
         badge.isHidden = !hasUnreadNotifications
         statusItem.button?.setAccessibilityLabel(hasUnreadNotifications
-            ? "Portal, unread GitHub notifications" : "Portal")
+            ? "Stargate, unread GitHub notifications" : "Stargate")
     }
 
     private static let sessionIcon: NSImage = {
         guard let url = Bundle.main.url(forResource: "session-icon", withExtension: "png"),
               let image = NSImage(contentsOf: url) else {
-            return NSImage(systemSymbolName: "terminal", accessibilityDescription: "Portal")!
+            return NSImage(systemSymbolName: "terminal", accessibilityDescription: "Stargate")!
         }
         return image
     }()
@@ -301,7 +301,7 @@ private struct StatusMenu: View {
         }
         .disabled(!runtime.model.isConfigured)
         Divider()
-        Button("Open Portal Hub") {
+        Button("Open Stargate") {
             MenuBarRuntime.openMainApplication()
         }
         .keyboardShortcut(runtime.model.globalShortcutEnabled

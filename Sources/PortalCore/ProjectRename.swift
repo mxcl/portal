@@ -24,7 +24,7 @@ public final class ProjectAccess {
                   ProcessInfo.processInfo.systemUptime < deadline else {
                 close(descriptor)
                 descriptor = -1
-                throw SyncError.invalidConfiguration("Portal is busy in \(root.path). Try rename again when idle.")
+                throw SyncError.invalidConfiguration("Stargate is busy in \(root.path). Try rename again when idle.")
             }
             Thread.sleep(forTimeInterval: 0.05)
         }

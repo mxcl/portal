@@ -11,11 +11,11 @@ Run both the Mac/Linux deployment and the direct iPhone installation from the sa
 ./scripts/deploy.sh /absolute/path/to/portal
 ```
 
-The script detects whether it runs on Maliwan or pangolin, builds and signs `Portal Hub.app` and `Portal.app` release bundles there, and copies those exact bundles to the other Mac over SSH.
+The script detects whether it runs on Maliwan or pangolin, builds and signs `Stargate.app` and `Portal.app` release bundles there, and copies those exact bundles to the other Mac over SSH.
 It also uses the matching open-source Swift toolchain at `~/.swiftly/bin/swift`
 and the installed `aarch64-swift-linux-musl` SDK to cross-build a static binary
 (`--product portald`) for `atlas`. It installs all three targets with rollback protection, restarts
-Portal Hub and its menu helper at `/Applications/Portal Hub.app`, and verifies all five installed
+Stargate and its menu helper at `/Applications/Stargate.app`, and verifies all five installed
 Mac executables against the built bundle, plus the Linux executable hash.
 
 The shared Mac installer launches the app with a minimal login environment on
@@ -51,7 +51,7 @@ For a read-only environment check, run:
 ```
 
 After deployment, verify bundle IDs and signatures, helper processes, and peer connectivity.
-Saved Mac daemon paths must point to `/Applications/Portal Hub.app/Contents/Resources/portald`;
+Saved Mac daemon paths must point to `/Applications/Stargate.app/Contents/Resources/portald`;
 Linux paths should point to `~/.local/bin/portald`. Preserve live terminal session helpers.
 
 The Atlas deployment also cross-builds the Rust terminal helpers with `cargo zigbuild`

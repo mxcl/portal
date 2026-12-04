@@ -71,7 +71,7 @@ fi
 suffix="$revision-$$"
 [[ "$suffix" =~ ^[0-9a-f]+-[0-9]+$ ]]
 stage="$(mktemp -d "${TMPDIR:-/tmp}/portal-deploy.XXXXXX")"
-built_app="$stage/Portal Hub.app"
+built_app="$stage/Stargate.app"
 local_stage="/Applications/.portal-app.install.$suffix"
 local_backup="/Applications/.portal-app.previous.$suffix"
 local_terminal="/Applications/.portal-terminal.install.$suffix"
@@ -115,8 +115,8 @@ ssh -o BatchMode=yes "$atlas" bash -s -- "$atlas_stage" "$atlas_backup" < "$linu
 ssh -o BatchMode=yes "$peer" bash -s -- "$remote_stage" "$remote_backup" "$local_terminal" "$terminal_backup" < "$installer"
 "$installer" "$local_stage" "$local_backup" "$local_terminal" "$terminal_backup"
 
-for executable in 'Portal Hub.app/Contents/MacOS/PortalApp' 'Portal Hub.app/Contents/Resources/portald' 'Portal Hub.app/Contents/Resources/portal' \
-  'Portal Hub.app/Contents/Library/LoginItems/Portal Menu Helper.app/Contents/MacOS/PortalMenuBar' \
+for executable in 'Stargate.app/Contents/MacOS/PortalApp' 'Stargate.app/Contents/Resources/portald' 'Stargate.app/Contents/Resources/portal' \
+  'Stargate.app/Contents/Library/LoginItems/Portal Menu Helper.app/Contents/MacOS/PortalMenuBar' \
   'Portal.app/Contents/MacOS/PortalTerminalApp'; do
   expected_hash="$(shasum -a 256 "$stage/$executable" | awk '{print $1}')"
   local_hash="$(shasum -a 256 "/Applications/$executable" | awk '{print $1}')"

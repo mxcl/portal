@@ -2,6 +2,7 @@
 """Exercise the shared installer with fake platform commands; never install an app."""
 import json
 import os
+import plistlib
 from pathlib import Path
 import re
 import subprocess
@@ -43,7 +44,7 @@ with tempfile.TemporaryDirectory(prefix="gitinuum-deploy-test-") as temporary:
         "pgrep": '#!/bin/sh\n[ "$2" = PortalApp ]\n',
         "open": (
             f"#!{sys.executable}\nimport json, os, sys\n"
-            f"assert sys.argv[1:] == {[str(applications / 'Portal Hub.app')]!r}\n"
+            f"assert sys.argv[1:] == {[str(applications / 'Stargate.app')]!r}\n"
             f"with open({str(captured)!r}, 'w') as output:\n"
             "    json.dump(dict(os.environ), output)\n"
         ),
@@ -72,8 +73,25 @@ with tempfile.TemporaryDirectory(prefix="gitinuum-deploy-test-") as temporary:
     legacy.mkdir(parents=True)
     (legacy / "state.json").write_text('{"epoch":"preserve-me"}')
     (legacy / "config-v2.json").write_text(json.dumps({"hosts": [{"executable": str(applications / "Portal.app/Contents/Resources/portald")}, {"executable": "/home/test/.local/bin/gitinuumd"}, {"executable": "/custom/daemon"}]}))
+    previous = applications / "Portal Hub.app"
+    (previous / "Contents").mkdir(parents=True)
+    (previous / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "dev.mxcl.portal"}))
+    (staged / "Contents").mkdir()
+    (staged / "Contents/Info.plist").write_bytes((previous / "Contents/Info.plist").read_bytes())
+    # Fail during the first rename, then retry with the original app back in place.
+    args = ["/bin/bash", str(installer), str(staged), str(applications / ".portal-app.previous.test"),
+            str(terminal), str(terminal_backup)]
+    result = subprocess.run(args, env=dict(environment, FAIL_SIGNATURE=str(applications / "Stargate.app")))
+    assert result.returncode != 0
+    assert previous.is_dir() and not previous.is_symlink()
+    retired.unlink()
+    assert not (applications / "Stargate.app").exists()
+    (staged / "Contents").mkdir(parents=True)
+    (staged / "Contents/Info.plist").write_bytes((previous / "Contents/Info.plist").read_bytes())
+    terminal.mkdir()
     subprocess.run(["/bin/bash", str(installer), str(staged),
                     str(applications / ".portal-app.previous.test"), str(terminal), str(terminal_backup)], env=environment, check=True)
+    assert previous.is_symlink() and previous.samefile(applications / "Stargate.app")
     migrated = root / "Library/Application Support/Portal/Sync"
     assert legacy.is_symlink()
     assert (migrated / "state.json").read_text() == '{"epoch":"preserve-me"}'
@@ -99,9 +117,9 @@ with tempfile.TemporaryDirectory(prefix="gitinuum-deploy-test-") as temporary:
     assert (applications / "Portal.app").is_dir()
 
     # Failure after swapping either bundle must restore both previous apps.
-    (applications / "Portal Hub.app" / "old").touch()
+    (applications / "Stargate.app" / "old").touch()
     (applications / "Portal.app" / "old").touch()
-    for failed_app in ("Portal Hub.app", "Portal.app"):
+    for failed_app in ("Stargate.app", "Portal.app"):
         staged.mkdir()
         terminal.mkdir()
         result = subprocess.run(["/bin/bash", str(installer), str(staged),
@@ -110,7 +128,7 @@ with tempfile.TemporaryDirectory(prefix="gitinuum-deploy-test-") as temporary:
                                 env=dict(environment, FAIL_SIGNATURE=str(applications / failed_app)),
                                 capture_output=True)
         assert result.returncode != 0
-        assert (applications / "Portal Hub.app" / "old").is_file()
+        assert (applications / "Stargate.app" / "old").is_file()
         assert (applications / "Portal.app" / "old").is_file()
         assert not terminal_backup.exists()
         assert not (applications / ".portal-app.previous.test").exists()

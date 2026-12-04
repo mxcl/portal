@@ -2,16 +2,22 @@
 set -eu
 
 if [ "$(uname -s)" != Darwin ]; then
-  echo "Portal Hub.app can only be installed on macOS." >&2
+  echo "Stargate.app can only be installed on macOS." >&2
   exit 1
 fi
 
 repo_dir=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
-destination=${1:-"/Applications/Portal Hub.app"}
+destination=${1:-"/Applications/Stargate.app"}
+if [ "$destination" = "/Applications/Stargate.app" ]; then
+  exec "$repo_dir/scripts/deploy-here.sh" "$repo_dir"
+fi
 terminal_destination="$(dirname -- "$destination")/Portal.app"
 build_dir="$repo_dir/.build/release"
 # Keep APNs enabled on ordinary local reinstalls without an environment override.
-installed_profile="/Applications/Portal Hub.app/Contents/Library/LoginItems/Portal Menu Helper.app/Contents/embedded.provisionprofile"
+installed_profile="/Applications/Stargate.app/Contents/Library/LoginItems/Portal Menu Helper.app/Contents/embedded.provisionprofile"
+if [ ! -f "$installed_profile" ]; then
+  installed_profile="/Applications/Portal Hub.app/Contents/Library/LoginItems/Portal Menu Helper.app/Contents/embedded.provisionprofile"
+fi
 if [ ! -f "$installed_profile" ]; then
   installed_profile="/Applications/Portal.app/Contents/Library/LoginItems/Portal Menu Helper.app/Contents/embedded.provisionprofile"
 fi
@@ -26,7 +32,7 @@ trap 'rm -rf "$stage"' EXIT HUP INT TERM
 cd "$repo_dir"
 swift build -c release
 
-app="$stage/Portal Hub.app"
+app="$stage/Stargate.app"
 terminal="$stage/Portal.app"
 menu="$app/Contents/Library/LoginItems/Portal Menu Helper.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" \
@@ -44,7 +50,7 @@ for resource_bundle in "$build_dir"/*.bundle; do
   case "$(basename "$resource_bundle")" in git-sync_*|CodeEdit*) continue ;; esac
   cp -R "$resource_bundle" "$app/Contents/Resources/"
 done
-plutil -replace CFBundleDisplayName -string 'Portal Hub Resources' "$app/Contents/Resources/portal_PortalApp.bundle/Contents/Info.plist"
+plutil -replace CFBundleDisplayName -string 'Stargate Resources' "$app/Contents/Resources/portal_PortalApp.bundle/Contents/Info.plist"
 plutil -replace CFBundleDisplayName -string 'Portal Terminal Resources' "$app/Contents/Resources/portal_PortalTerminal.bundle/Contents/Info.plist"
 cp "$build_dir/portald" "$app/Contents/Resources/portald"
 cp "$build_dir/portal" "$app/Contents/Resources/portal"
@@ -136,6 +142,9 @@ else
 fi
 codesign --force --sign "$signing_identity" --options runtime --timestamp "$app/Contents/MacOS/PortalApp"
 discovery_profile=${PORTAL_DISCOVERY_PROFILE:-"$HOME/Library/MobileDevice/Provisioning Profiles/Portal_Developer_ID.provisionprofile"}
+if [ ! -f "$discovery_profile" ]; then
+  discovery_profile="/Applications/Stargate.app/Contents/embedded.provisionprofile"
+fi
 if [ ! -f "$discovery_profile" ]; then
   discovery_profile="/Applications/Portal Hub.app/Contents/embedded.provisionprofile"
 fi

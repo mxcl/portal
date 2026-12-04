@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-app=${1:?Usage: test-app-bundle.sh /path/to/Portal Hub.app}
+app=${1:?Usage: test-app-bundle.sh /path/to/Stargate.app}
 helper="$app/Contents/Library/LoginItems/Portal Menu Helper.app"
 test "$(plutil -extract CFBundleDisplayName raw "$helper/Contents/Info.plist")" = 'Portal Menu Helper'
 test "$(plutil -extract CFBundleName raw "$helper/Contents/Info.plist")" = 'Portal Menu Helper'
@@ -38,7 +38,7 @@ terminal="$(dirname -- "$app")/Portal.app"
 for bundle in "$app" "$terminal" "$app/Contents/Helpers/Portal Session Helper.app" "$terminal/Contents/Helpers/Portal Session Helper.app"; do
   test "$(plutil -extract CFBundleDisplayName raw "$bundle/Contents/Info.plist")" = "$(basename "$bundle" .app)"
 done
-test "$(plutil -extract CFBundleDisplayName raw "$app/Contents/Resources/portal_PortalApp.bundle/Contents/Info.plist")" = 'Portal Hub Resources'
+test "$(plutil -extract CFBundleDisplayName raw "$app/Contents/Resources/portal_PortalApp.bundle/Contents/Info.plist")" = 'Stargate Resources'
 for bundle in "$app" "$terminal"; do
   session_helper="$bundle/Contents/Helpers/Portal Session Helper.app"
   test "$(plutil -extract CFBundleIconFile raw "$session_helper/Contents/Info.plist")" = AppIcon

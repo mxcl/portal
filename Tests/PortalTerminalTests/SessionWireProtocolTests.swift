@@ -79,9 +79,9 @@ struct SessionWireProtocolTests {
     @Test("app route through the bundled session bridge")
     func appBridgeRouting() {
         #expect(SessionWireProtocol.localBridgeCandidates(
-            forExecutable: "/Applications/Portal Hub.app/Contents/MacOS/Portal"
+            forExecutable: "/Applications/Stargate.app/Contents/MacOS/Portal"
         ) == [
-            "/Applications/Portal Hub.app/Contents/Helpers/portal-session-bridge",
+            "/Applications/Stargate.app/Contents/Helpers/portal-session-bridge",
         ])
     }
 

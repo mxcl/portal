@@ -109,7 +109,7 @@ def main():
             await_ref(git(project, "rev-parse", "HEAD"))
             time.sleep(3)
             measurements = {}
-            for phase in ("idle", "unrelated-writes", "active"):
+            for phase in ("idle", "unrelated-writes", "index-refreshes", "active"):
                 before = len(events())
                 usage_before = process_usage(processes)
                 start = time.monotonic()
@@ -124,6 +124,8 @@ def main():
                     for n in range(24):
                         if phase == "unrelated-writes":
                             (a / "excluded-0" / "build-output").write_text(str(n))
+                        elif phase == "index-refreshes":
+                            os.utime(project / ".git" / "index")
                         time.sleep(0.25)
                 commands = events()[before:]
                 usage = {key: round(value - usage_before[key], 6)
@@ -139,6 +141,7 @@ def main():
             if "--check" in sys.argv:
                 assert measurements["idle"]["git_processes"] == 0, "idle daemon launches Git"
                 assert measurements["unrelated-writes"]["git_processes"] == 0, "unrelated writes wake Git scans"
+                assert measurements["index-refreshes"]["git_processes"] == 0, "index refreshes wake ref scans"
                 assert all("excluded-" not in " ".join(command) for command in events()), "disabled projects invoke Git"
         finally:
             try:

@@ -67,3 +67,24 @@ func meaningfulProjectChanges() throws {
     #expect(tagged.projects["second"]?.revision != staged.projects["second"]?.revision)
     #expect(try scanner.scan([first])?.projects["second"] == nil)
 }
+
+@Test("sync scans ref changes for all owners of a Git directory and rediscovers structural changes")
+func syncWatchScope() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let repo = root.appendingPathComponent("project")
+    let linked = root.appendingPathComponent("linked")
+    _ = try Git.run(["init", "-q", repo.path])
+    _ = try Git.run(["-C", repo.path, "-c", "user.name=Test", "-c", "user.email=test@example.com",
+                     "commit", "-qm", "initial", "--allow-empty"])
+    _ = try Git.run(["-C", repo.path, "worktree", "add", "--detach", linked.path])
+    let watcher = try Watcher(root: root, repositories: Repository.discover(in: root))
+    let base = root.resolvingSymlinksInPath().path
+    let git = base + "/project/.git"
+    #expect(watcher.classify([git + "/refs/heads/main"]) == .projects(["project", "linked"]))
+    #expect(watcher.classify([git + "/packed-refs", git + "/index"]) == .projects(["project", "linked"]))
+    #expect(watcher.classify([git + "/index", git + "/portal-identity.lock"]) == .projects([]))
+    #expect(watcher.classify([git + "/portal-project-id"]) == .catalog)
+    #expect(watcher.classify([base + "/new/.git/refs/heads/main"]) == .catalog)
+    #expect(watcher.classify([git + "/refs/tags/v1", "/"]) == .catalog)
+}

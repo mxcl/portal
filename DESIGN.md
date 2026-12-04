@@ -241,6 +241,9 @@ inotify only to wake the engine; every wake re-reads durable state through Git.
 
 On macOS, sync watches wake for Git metadata, immediate project-folder changes,
 and repository initialization, rather than ordinary worktree/build-file writes.
+Known ref, object, and reflog changes limit session scans to the projects sharing
+that Git directory. Index-only activity does not trigger ref scans. Structural or
+unrecognized metadata changes still request catalog discovery.
 The native watcher stays installed during scans and transfers, retaining events
 instead of leaving gaps between one-shot watches. Dropped/coalesced macOS events
 request a scan; Linux overflow fails the session for reconnect and catch-up.

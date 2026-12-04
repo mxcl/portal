@@ -87,34 +87,23 @@ public final class SyncSession {
         guard let watcher else { throw SyncError.disconnected }
         try watcher.add(initial)
         while !isStopped {
-            let fileSystemChanged = try watcher.wait()
+            let changes = try watcher.changes()
             guard !isStopped else { break }
             lock.lock(); let reconciliationPending = !needsFullSync.isEmpty; lock.unlock()
-            guard fileSystemChanged || reconciliationPending else { continue }
-            let catalogScanNeeded = fileSystemChanged
+            guard changes != .projects([]) || reconciliationPending else { continue }
             do {
-                var changed: [String: Set<String>] = [:]
-                if catalogScanNeeded {
-                    lock.lock(); let oldNames = Set(repositories.keys); lock.unlock()
+                if changes == .catalog {
+                    lock.lock(); let oldCatalog = repositories.mapValues(\.name); lock.unlock()
                     try refreshCatalog()
-                    lock.lock(); let names = Set(repositories.keys); lock.unlock()
-                    if names != oldNames { try sendCatalog() }
+                    lock.lock(); let catalog = repositories; lock.unlock()
+                    if catalog.mapValues(\.name) != oldCatalog { try sendCatalog() }
+                    try watcher.add(Array(catalog.values))
                 }
-                lock.lock(); let current = repositories.values.sorted { $0.name < $1.name }; lock.unlock()
-                if catalogScanNeeded {
-                    try watcher.add(current)
-                    for repository in current {
-                        changed[try repository.projectID()] = try sendUpdates(
-                            for: repository, full: false
-                        )
-                    }
-                }
-                for repository in current {
-                    let id = try repository.projectID()
+                lock.lock(); let current = repositories; lock.unlock()
+                for (id, repository) in current.sorted(by: { $0.value.name < $1.value.name }) {
                     lock.lock(); let full = needsFullSync.remove(id) != nil; lock.unlock()
-                    if full {
-                        _ = try sendUpdates(for: repository, full: true, excluding: changed[id] ?? [])
-                    }
+                    if case .projects(let names) = changes, !full && !names.contains(repository.name) { continue }
+                    try sendUpdates(for: repository, full: full)
                 }
             } catch {
                 logger("scan failed: \(error)")
@@ -278,18 +267,15 @@ public final class SyncSession {
         }
     }
 
-    @discardableResult
-    private func sendUpdates(for repository: Repository, full: Bool,
-                             excluding excluded: Set<String> = []) throws -> Set<String> {
+    private func sendUpdates(for repository: Repository, full: Bool) throws {
         let access = try ProjectAccess(root: root, names: [repository.name], expected: renameRecords)
         defer { withExtendedLifetime(access) {} }
         let id = try repository.projectID()
         lock.lock(); let initialKnown = peerKnown[id]; lock.unlock()
-        guard var known = initialKnown else { return [] }
+        guard var known = initialKnown else { return }
         try state.migrateIdentity(name: repository.name, id: id)
         let stored = try state.updates(machine: machine, repository: id,
                                         refs: repository.sourceRefs(), full: full)
-            .filter { !excluded.contains($0.sourceRef) }
         if let backupProgress {
             lock.lock()
             pendingBackupUpdates[id, default: 0] += stored.count
@@ -297,7 +283,7 @@ public final class SyncSession {
                 phase: pendingBackupUpdates[id] == 0 ? .current : .transferring))
             lock.unlock()
         }
-        guard !stored.isEmpty else { return [] }
+        guard !stored.isEmpty else { return }
         let cleanCheckout = syncCheckouts ? repository.cleanCheckoutRef() : nil
         let updates = stored.map {
                 RefUpdate(repository: repository.name, projectID: id, sourceRef: $0.sourceRef,
@@ -309,7 +295,6 @@ public final class SyncSession {
             try connection.send(update: update, pack: pack)
             if let oid = update.oid { known.insert(oid) }
         }
-        return Set(updates.map(\.sourceRef))
     }
 
     private func refreshCatalog() throws {

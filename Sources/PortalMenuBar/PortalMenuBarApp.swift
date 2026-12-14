@@ -269,9 +269,10 @@ private struct StatusMenu: View {
         }
         if notifications.isEmpty { Text("No unread notifications") }
         ForEach(repositories, id: \.self) { repository in
+            let projects = projectsByRepository[repository] ?? []
             Section(repository) {
-                ForEach(projectsByRepository[repository] ?? [], id: \.name) { project in
-                    projectStatusButton(project.name)
+                ForEach(projects, id: \.name) { project in
+                    projectStatusButton(project.name, showProjectName: projects.count > 1)
                 }
                 ForEach(notifications[repository] ?? []) { note in
                     Button {
@@ -310,7 +311,7 @@ private struct StatusMenu: View {
         Button("Quit", action: runtime.quitEverything)
     }
 
-    private func projectStatusButton(_ name: String) -> some View {
+    private func projectStatusButton(_ name: String, showProjectName: Bool = true) -> some View {
         Button {
             var url = URLComponents()
             url.scheme = "portal"
@@ -319,8 +320,12 @@ private struct StatusMenu: View {
             if let url = url.url { NSWorkspace.shared.open(url) }
         } label: {
             let status = Text(runtime.model.projectStatuses[name] ?? "Checking…")
-                .foregroundColor(Color(nsColor: .disabledControlTextColor))
-            Text("\(name): \(status)")
+                .foregroundStyle(.tertiary)
+            if showProjectName {
+                Text("\(name)  \(status)")
+            } else {
+                status
+            }
         }
     }
 }

@@ -320,7 +320,7 @@ private struct StatusMenu: View {
             if let url = url.url { NSWorkspace.shared.open(url) }
         } label: {
             let status = Text(runtime.model.projectStatuses[name] ?? "Checking…")
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
             if showProjectName {
                 Text("\(name)  \(status)")
             } else {

@@ -251,24 +251,27 @@ private struct StatusMenu: View {
     @ObservedObject var runtime: MenuBarRuntime
 
     var body: some View {
+        let changedProjects = runtime.model.localProjects.values
+            .filter { $0.workingChanges?.isEmpty == false }
+            .map(\.name)
+            .sorted()
         Text(runtime.model.status)
         if let error = runtime.model.globalShortcutError { Text(error) }
         Divider()
-        Section("Project Status") {
-            if runtime.model.localProjects.isEmpty {
-                Text("No local repositories")
-            }
-            ForEach(runtime.model.localProjects.keys.sorted(), id: \.self) { name in
-                Button {
-                    var url = URLComponents()
-                    url.scheme = "portal"
-                    url.host = "project"
-                    url.queryItems = [URLQueryItem(name: "name", value: name)]
-                    if let url = url.url { NSWorkspace.shared.open(url) }
-                } label: {
-                    let status = Text(runtime.model.projectStatuses[name] ?? "Checking…")
-                        .foregroundColor(Color(nsColor: .disabledControlTextColor))
-                    Text("\(name): \(status)")
+        if !changedProjects.isEmpty {
+            Section("Project Status") {
+                ForEach(changedProjects, id: \.self) { name in
+                    Button {
+                        var url = URLComponents()
+                        url.scheme = "portal"
+                        url.host = "project"
+                        url.queryItems = [URLQueryItem(name: "name", value: name)]
+                        if let url = url.url { NSWorkspace.shared.open(url) }
+                    } label: {
+                        let status = Text(runtime.model.projectStatuses[name] ?? "Checking…")
+                            .foregroundColor(Color(nsColor: .disabledControlTextColor))
+                        Text("\(name): \(status)")
+                    }
                 }
             }
         }

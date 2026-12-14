@@ -253,32 +253,26 @@ private struct StatusMenu: View {
     var body: some View {
         let changedProjects = runtime.model.localProjects.values
             .filter { $0.workingChanges?.isEmpty == false }
-            .map(\.name)
-            .sorted()
+            .sorted { $0.name < $1.name }
+        let projectsByRepository = Dictionary(grouping: changedProjects) { $0.githubRepositories?.first }
+        let notifications = Dictionary(grouping: runtime.model.github.unreadNotifications.prefix(20), by: \.repository)
+        let repositories = Set(notifications.keys).union(projectsByRepository.keys.compactMap { $0 }).sorted()
         Text(runtime.model.status)
         if let error = runtime.model.globalShortcutError { Text(error) }
         Divider()
-        if !changedProjects.isEmpty {
+        if let localProjects = projectsByRepository[nil] {
             Section("Project Status") {
-                ForEach(changedProjects, id: \.self) { name in
-                    Button {
-                        var url = URLComponents()
-                        url.scheme = "portal"
-                        url.host = "project"
-                        url.queryItems = [URLQueryItem(name: "name", value: name)]
-                        if let url = url.url { NSWorkspace.shared.open(url) }
-                    } label: {
-                        let status = Text(runtime.model.projectStatuses[name] ?? "Checking…")
-                            .foregroundColor(Color(nsColor: .disabledControlTextColor))
-                        Text("\(name): \(status)")
-                    }
+                ForEach(localProjects, id: \.name) { project in
+                    projectStatusButton(project.name)
                 }
             }
         }
-        let notifications = Dictionary(grouping: runtime.model.github.unreadNotifications.prefix(20), by: \.repository)
         if notifications.isEmpty { Text("No unread notifications") }
-        ForEach(notifications.keys.sorted(), id: \.self) { repository in
+        ForEach(repositories, id: \.self) { repository in
             Section(repository) {
+                ForEach(projectsByRepository[repository] ?? [], id: \.name) { project in
+                    projectStatusButton(project.name)
+                }
                 ForEach(notifications[repository] ?? []) { note in
                     Button {
                         if let url = note.safeURL, NSWorkspace.shared.open(url) {
@@ -314,6 +308,20 @@ private struct StatusMenu: View {
         }
         Divider()
         Button("Quit", action: runtime.quitEverything)
+    }
+
+    private func projectStatusButton(_ name: String) -> some View {
+        Button {
+            var url = URLComponents()
+            url.scheme = "portal"
+            url.host = "project"
+            url.queryItems = [URLQueryItem(name: "name", value: name)]
+            if let url = url.url { NSWorkspace.shared.open(url) }
+        } label: {
+            let status = Text(runtime.model.projectStatuses[name] ?? "Checking…")
+                .foregroundColor(Color(nsColor: .disabledControlTextColor))
+            Text("\(name): \(status)")
+        }
     }
 }
 

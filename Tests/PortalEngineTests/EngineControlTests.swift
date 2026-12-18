@@ -21,6 +21,33 @@ func renameControlIdentity() throws {
     #expect(id == record.id)
 }
 
+@Test("backup inventory recovers after a restart without another project change")
+@MainActor
+func backupInventoryRecoversAfterRestart() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let backup = root.appendingPathComponent("backup")
+    try FileManager.default.createDirectory(at: backup, withIntermediateDirectories: true)
+    let model = EngineModel(executableURL: URL(fileURLWithPath: "/usr/bin/false"),
+        configuration: AppConfiguration(root: root.path, machine: "test",
+            backupDestination: BackupDestinationConfiguration(root: backup.path)),
+        support: root.appendingPathComponent("support"))
+    try model.loadBackupIndex()
+    await model.refreshBackupItems()?.value
+    try FileManager.default.removeItem(at: backup)
+    await model.refreshBackupItems()?.value
+    try #require(model.snapshot().backupError != nil)
+
+    try FileManager.default.createDirectory(at: backup, withIntermediateDirectories: true)
+    model.recordBackupProgress(BackupProgress(project: "project", phase: .current))
+    #expect(model.snapshot().backupError != nil)
+    let deadline = Date().addingTimeInterval(5)
+    while model.snapshot().backupError != nil && Date() < deadline {
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(model.snapshot().backupError == nil)
+}
+
 @Test("overlapping backup refreshes share a scan and publish its results")
 @MainActor
 func overlappingBackupRefreshes() async throws {

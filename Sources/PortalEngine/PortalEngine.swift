@@ -137,6 +137,8 @@ public final class EngineModel: ObservableObject {
     private var backupIndex: BackupIndex?
     private var backupIndexID: UUID?
     private var backupRefreshTask: Task<Void, Never>?
+    private var backupRetryTask: Task<Void, Never>?
+    private var backupRetrySeconds = 1
     private var backupRefreshPending = false
     private var backupFullRefreshPending = false
     @Published private var observedProjects: [UUID: [String: ObservedProject]] = [:]
@@ -313,6 +315,8 @@ public final class EngineModel: ObservableObject {
 
     public func shutdown() {
         observingProjects = false
+        backupRetryTask?.cancel()
+        backupRefreshTask?.cancel()
         tagTask?.cancel()
         projectObservations.values.forEach { $0.stop() }
         projectObservations = [:]
@@ -328,6 +332,7 @@ public final class EngineModel: ObservableObject {
 
     public func pause() {
         guard isConfigured else { return }
+        backupRetryTask?.cancel()
         stopProcesses()
         isPaused = true
         status = "Paused"
@@ -336,6 +341,7 @@ public final class EngineModel: ObservableObject {
     public func resume() {
         guard isConfigured else { return }
         isPaused = false
+        if backupError != nil { refreshBackupItems() }
         checkGitHubTags()
         do { try launchAll() } catch { fail(error) }
     }
@@ -1202,7 +1208,9 @@ public final class EngineModel: ObservableObject {
             backupRefreshPending = true
             return backupRefreshTask
         }
-        backupRefreshTask = Task {
+        backupRetryTask?.cancel()
+        backupRetryTask = nil
+        backupRefreshTask = Task { [self] in
             defer { backupRefreshTask = nil }
             repeat {
                 backupRefreshPending = false
@@ -1220,10 +1228,23 @@ public final class EngineModel: ObservableObject {
                     // Publish slow scans even when another refresh arrived while reading.
                     backupItems = items
                     backupError = nil
+                    backupRetrySeconds = 1
                 } catch {
                     backupError = String(describing: error)
                 }
-            } while backupRefreshPending
+            } while backupRefreshPending && !Task.isCancelled
+
+            // The backup receiver can still be starting when the first inventory
+            // request arrives. Replication reconnects independently of this scan.
+            guard backupError != nil, !Task.isCancelled, !isPaused else { return }
+            let delay = backupRetrySeconds
+            backupRetrySeconds = min(delay * 2, 60)
+            backupRetryTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(delay))
+                guard !Task.isCancelled, let self, !self.isPaused else { return }
+                self.backupRetryTask = nil
+                self.refreshBackupItems()
+            }
         }
         return backupRefreshTask
     }

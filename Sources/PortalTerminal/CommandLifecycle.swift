@@ -57,6 +57,7 @@ final class CommandLifecycle {
         case replaceSession(cwd: String, commandCount: Int, lastCommandAt: Date?, commandHistory: [String], commandRunDates: [String: Date] = [:])
         case resetTranscript
         case clearTranscript(keeping: Set<UUID>)
+        case eraseSessionHistory
         case beginShellInitialization
         case beginHistoryReplay
         case finishHistoryReplay
@@ -159,6 +160,14 @@ final class CommandLifecycle {
             state.blocks.removeAll()
             state.activeBlockID = nil
             state.pendingBlockID = nil
+
+        case .eraseSessionHistory:
+            guard !state.isCommandRunning else { break }
+            change = apply(.clearTranscript(keeping: []))
+            state.commandHistory.removeAll()
+            state.commandRunDates.removeAll()
+            state.lastCommandAt = nil
+            // Keep the lifetime count so closing the tab still detaches its shell.
 
         case .clearTranscript(let keeping):
             let removed = state.blocks.filter { !keeping.contains($0.id) }.map(\.id)

@@ -15,6 +15,19 @@ struct BetaTests {
         #expect(line == #"'echo' 'a'\''b' '$(pwd); echo' ''"#)
     }
 
+    @Test func eraseRemovesRecallAndDatesWithoutDiscardingShell() {
+        let lifecycle = CommandLifecycle(cwd: "/tmp", commandCount: 1,
+                                         lastCommandAt: .now, commandHistory: ["old"])
+        lifecycle.apply(.shellReady(cwd: nil))
+        lifecycle.apply(.previousHistory(draft: "draft"))
+        lifecycle.apply(.eraseSessionHistory)
+        #expect(lifecycle.state.commandHistory.isEmpty)
+        #expect(lifecycle.state.commandRunDates.isEmpty)
+        #expect(lifecycle.state.commandHistoryDraft.isEmpty)
+        #expect(lifecycle.state.commandCount == 1)
+        #expect(lifecycle.state.isShellReady)
+    }
+
     @Test func dependencyFailures() {
         #expect(throws: RexError.self) { try RexStartup.verifyCLI(at: "/nonexistent/Rex.app/rex") }
         #expect(throws: RexError.self) { try RexStartup.verifyCLI(at: "/bin/sh") }

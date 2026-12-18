@@ -4,6 +4,7 @@ import Foundation
 public enum PortalCommandEnvelope {
     /// Portal supplies the command editor; shell line editors redraw our private envelope.
     public static let inputSetupScript = """
+        unset HISTFILE
         if [ -n "${ZSH_VERSION-}" ]; then
             unsetopt zle
         elif [ -n "${BASH_VERSION-}" ]; then

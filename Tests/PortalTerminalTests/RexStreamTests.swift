@@ -169,6 +169,11 @@ struct RexStreamTests {
         try await cold.wait(for: "\u{1b}]133;D;42\u{7}")
         #expect(cold.value().contains("Output may be missing"))
         #expect(final.streamPID != nil)
+        try final.eraseSessionHistory()
+        #expect(try RexBinding.load(id).metadata.commandHistory.isEmpty)
+        #expect(try RexJournal(url: target.journalURL).read().isEmpty)
+        final.writeCommand("echo AFTER_ERASE")
+        try await cold.wait(for: "AFTER_ERASE")
         final.stop()
         #expect(final.streamPID == nil)
     }

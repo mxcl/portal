@@ -4703,15 +4703,47 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
         return true
     }
 
+    @objc func eraseSessionHistory(_ sender: Any?) {
+        guard let tab = activeTab else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        guard tab.isShellReady, !isCommandRunning(in: tab), !isSessionVisibleOutsideTab(tab) else {
+            alert.messageText = "Wait for an idle prompt and close other views of this session."
+            alert.runModal()
+            return
+        }
+        alert.messageText = "Erase this session’s history?"
+        alert.informativeText = "This removes Portal’s local transcript and Up Arrow history. Shared suggestions, shell history and Rex scrollback are separate."
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Erase History")
+        guard alert.runModal() == .alertSecondButtonReturn, activeTab === tab, !isCommandRunning(in: tab) else { return }
+        do {
+            try tab.session.eraseSessionHistory()
+            dismissCompletion()
+            clearFindHighlight(in: tab)
+            tab.commandLifecycle.apply(.eraseSessionHistory)
+            tab.scrollView.resetSections()
+            tab.blockViews.removeAll()
+            updateFindResults(in: tab, bounce: false)
+            sessionCatalog.removeClosed(tab.sessionRef)
+            (view.window as? StandaloneTerminalWindow)?.workspace?.forgetSavedHistory(for: tab.sessionRef)
+            try sessionCatalog.persist(visibleTabs: tabs.filter(shouldStoreSession).map(storedTab(from:)),
+                                       activeSessionRef: tab.sessionRef)
+            focusInput(for: tab)
+        } catch {
+            NSAlert(error: error).runModal()
+        }
+    }
+
     @objc func clearCommandHistory(_ sender: Any?) {
         guard let tab = activeTab else { return }
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Clear command history on this host?"
         alert.informativeText = "This permanently removes successful commands stored on the active host. Session Up/Down history is unchanged."
-        alert.addButton(withTitle: "Clear History")
         alert.addButton(withTitle: "Cancel")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        alert.addButton(withTitle: "Clear History")
+        guard alert.runModal() == .alertSecondButtonReturn else { return }
 
         dismissCompletion()
         let location = tab.sessionRef.location

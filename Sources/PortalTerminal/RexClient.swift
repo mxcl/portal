@@ -35,9 +35,12 @@ struct RexBinding: Codable {
     func save() throws {
         try FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: Self.directory.path)
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .secondsSince1970
-        try encoder.encode(self).write(to: Self.directory.appendingPathComponent(id + ".json"), options: .atomic)
+        let url = Self.directory.appendingPathComponent(id + ".json")
+        try encoder.encode(self).write(to: url, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 
     func forget() {

@@ -233,6 +233,23 @@ final class PtySession {
         queue.async { [self] in deliver("\u{1b}]133;D;130\u{7}") }
     }
 
+    func eraseSessionHistory() throws {
+        try queue.sync {
+            guard !stopped, let journal, var current = binding, client != nil else {
+                throw RexError("Reconnect this session before erasing its history.")
+            }
+            guard !RexJournal.unfinished(try journal.read()) else {
+                throw RexError("Wait for the current command to finish.")
+            }
+            try journal.clear()
+            current.metadata.commandHistory = []
+            current.metadata.lastCommandAt = nil
+            current.metadata.runningCommand = nil
+            try current.save()
+            binding = current
+        }
+    }
+
     func clearHistory() {
         queue.async { [self] in
             send("clear", [:])

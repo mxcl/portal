@@ -211,6 +211,12 @@ public final class TerminalWorkspace: ObservableObject {
         return nil
     }
 
+    func forgetSavedHistory(for ref: SessionRef) {
+        closedWindows.removeAll { $0.session?.resolvedRef == ref }
+        canReopenClosedTab = !closedWindows.isEmpty
+        saveWindows()
+    }
+
     fileprivate func perform(_ action: Selector) {
         guard let controller = (NSApp.keyWindow?.contentViewController as? TerminalViewController) else { return }
         NSApp.sendAction(action, to: controller, from: nil)
@@ -380,7 +386,10 @@ public struct TerminalCommands: Commands {
             Button("Clear Terminal") { workspace.perform(#selector(TerminalViewController.clearActiveTab(_:))) }
                 .keyboardShortcut("k").disabled(!enabled)
             Divider()
-            Button("Clear Command History…") { workspace.perform(#selector(TerminalViewController.clearCommandHistory(_:))) }
+            Button("Erase Session History…") {
+                workspace.perform(#selector(TerminalViewController.eraseSessionHistory(_:)))
+            }.disabled(!enabled)
+            Button("Clear Shared Command Suggestions…") { workspace.perform(#selector(TerminalViewController.clearCommandHistory(_:))) }
                 .disabled(!enabled)
         }
     }

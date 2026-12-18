@@ -19,6 +19,11 @@ See the [beta notes](BETA.md) for history controls, known limits and diagnostics
 
 ## Build from source
 
+Keep a checkout of [Stargate](https://github.com/mxcl/stargate) at
+`../stargate`. Its Terminal directory contains the shared Swift package, Rust
+helpers and resources. Release source archives already include this directory.
+The release script checks the Git tree ID in Terminal.tree.
+
 Install Xcode with the macOS 26 SDK or newer, Rust with Cargo supporting edition
 2024, and Python 3. Use an ad hoc signature for a local development build.
 
@@ -73,8 +78,9 @@ work.
 
 ```sh
 swift test
-cargo test --locked --manifest-path TerminalHelpers/Cargo.toml
-REX_PORTAL_INTEGRATION=1 swift test --filter 'Rex|BetaTests'
+cargo test --locked --manifest-path ../stargate/Terminal/TerminalHelpers/Cargo.toml
+REX_PORTAL_INTEGRATION=1 swift test --filter BetaTests
+REX_PORTAL_INTEGRATION=1 REX_PORTAL_TEST_APP="$PWD/.build/Portal.app" swift test --package-path ../stargate/Terminal
 ```
 
 Run the build first. Integration tests use disposable Rex sessions. They verify
@@ -129,6 +135,6 @@ The probe was implemented independently.
 
 The [local packaging instructions](RELEASE.md) produce a signed candidate and
 matching source. The repository includes [AGPLv3](LICENSE) and the imported
-terminal's [Apache 2.0 license](TerminalHelpers/LICENSE). See
-[provenance](Sources/PortalTerminal/PROVENANCE.md) for the original revision.
+terminal's [Apache 2.0 license](https://github.com/mxcl/stargate/blob/main/Terminal/TerminalHelpers/LICENSE). See
+[provenance](https://github.com/mxcl/stargate/blob/main/Terminal/Sources/PortalTerminal/PROVENANCE.md) for the original revision.
 Rex is distributed separately by Superlogical.

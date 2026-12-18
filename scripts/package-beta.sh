@@ -11,13 +11,19 @@ out="$PWD/.build/candidates/$revision"
 mkdir -p "$out"
 stage=$(mktemp -d "$out/build.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
-git archive --format=tar.gz --prefix="rex-portal-$version/" "$revision" > "$stage/source.tar.gz"
-tar -xzf "$stage/source.tar.gz" -C "$stage"
+terminal_tree=$(cat Terminal.tree)
+[[ "$(git -C ../stargate rev-parse HEAD:Terminal)" == "$terminal_tree" ]] || {
+  echo "Check out the matching Stargate terminal package before packaging." >&2
+  exit 1
+}
 src="$stage/rex-portal-$version"
-# Only reuse the pinned tarball. The build checks its digest before extraction.
-mkdir -p "$src/.build/vendor/fig-autocomplete"
-for file in .build/vendor/fig-autocomplete/*.tgz; do
-  if [[ -f "$file" ]]; then cp "$file" "$src/.build/vendor/fig-autocomplete/"; fi
+git archive --prefix="rex-portal-$version/" "$revision" | tar -xf - -C "$stage"
+git -C ../stargate archive --prefix=stargate/Terminal/ "$terminal_tree" | tar -xf - -C "$stage"
+tar -czf "$stage/source.tar.gz" -C "$stage" "rex-portal-$version" stargate/Terminal
+cache=.build/vendor/fig-autocomplete
+mkdir -p "$stage/stargate/Terminal/$cache"
+for file in ../stargate/Terminal/"$cache"/*.tgz; do
+  if [[ -f "$file" ]]; then cp "$file" "$stage/stargate/Terminal/$cache/"; fi
 done
 unset CARGO_TARGET_DIR REX_PORTAL_COMPLETIONS_DIR
 cd "$src"
@@ -41,8 +47,9 @@ for item in Portal-LICENSE Portal-Terminal-LICENSE Rust-Licenses.txt completions
   test -s "$app/Contents/Resources/$item"
 done
 "$app/Contents/MacOS/PortalTerminalApp" --check
-cargo test --manifest-path TerminalHelpers/Cargo.toml --locked
+cargo test --manifest-path ../stargate/Terminal/TerminalHelpers/Cargo.toml --locked
 REX_PORTAL_INTEGRATION=1 REX_PORTAL_TEST_APP="$app" swift test
+REX_PORTAL_INTEGRATION=1 REX_PORTAL_TEST_APP="$app" swift test --package-path ../stargate/Terminal
 uv run scripts/probe-rex-stream.py
 cd "$out"
 mv "$stage/source.tar.gz" "$name-source.tar.gz"

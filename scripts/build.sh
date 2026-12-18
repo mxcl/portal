@@ -23,17 +23,7 @@ resources="$contents/Resources"
 mkdir -p "$contents/MacOS" "$resources"
 cp app/TerminalInfo.plist "$contents/Info.plist"
 cp "$bin/PortalTerminalApp" "$contents/MacOS/"
-cp -R "$bin/RexPortal_PortalTerminal.bundle" app/session-icon.png "$resources/"
-cargo build --release --locked --manifest-path TerminalHelpers/Cargo.toml
-mkdir -p "$contents/Helpers"
-cp TerminalHelpers/target/release/{portal-completions,portal-rex-stream} "$contents/Helpers/"
-if [[ "$configuration" == release ]]; then
-  scripts/fetch-terminal-completions.sh >/dev/null
-fi
-scripts/bundle-terminal-completions.sh "$resources"
-cp LICENSE "$resources/Portal-LICENSE"
-cp Sources/PortalTerminal/PROVENANCE.md "$resources/"
-python3 scripts/bundle-notices.py "$resources/Rust-Licenses.txt"
+../stargate/Terminal/scripts/bundle.sh "$contents" "$bin"
 xcrun actool app/terminal/AppIcon.icon --compile "$resources" --platform macosx \
   --target-device mac --minimum-deployment-target 26.0 --app-icon AppIcon \
   --include-all-app-icons --enable-on-demand-resources NO \

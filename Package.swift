@@ -2,12 +2,11 @@
 import PackageDescription
 
 let package = Package(
-    name: "RexPortal",
+    name: "PortalDesktop",
     platforms: [.macOS("26.0")],
-    products: [.library(name: "PortalTerminal", targets: ["PortalTerminal"])],
+    dependencies: [.package(path: "../stargate/Terminal")],
     targets: [
-        .target(name: "PortalTerminal", exclude: ["PROVENANCE.md"], resources: [.copy("Resources/completions")]),
-        .executableTarget(name: "PortalTerminalApp", dependencies: ["PortalTerminal"]),
-        .testTarget(name: "PortalTerminalTests", dependencies: ["PortalTerminal", "PortalTerminalApp"]),
+        .executableTarget(name: "PortalTerminalApp", dependencies: [.product(name: "PortalTerminal", package: "Terminal")]),
+        .testTarget(name: "PortalTerminalTests", dependencies: [.product(name: "PortalTerminal", package: "Terminal"), "PortalTerminalApp"]),
     ]
 )

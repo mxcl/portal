@@ -15,6 +15,29 @@ runs the extracted app’s dependency check, and runs Swift, Rust, real Rex and
 stream probe tests. Outputs are in `.build/candidates/<commit>/`. Keep the
 source archive with the matching binary. The ZIP is **pre-notarization**.
 
+## Notarize and install locally
+
+Portal uses `dev.mxcl.portal.terminal`. Stargate owns `dev.mxcl.portal`.
+The Rex-backed app keeps its data in `~/Library/Application Support/RexPortal`.
+On first launch it imports saved Rex windows and the completion preference
+from the former Rex Portal beta. It leaves legacy shell sessions alone.
+
+The notarization path is for the maintainer's Developer ID team. After reviewing
+the helper, bless it with `/opt/bru/bin/bru bless scripts/build-notarize-app.sh`.
+A change to that helper requires a new blessing. Run one of these commands.
+
+- `scripts/build.sh --notarize` builds a release, submits a temporary ZIP to
+  Apple through IrnBru, waits for acceptance and staples the app in `.build/beta`.
+- `scripts/build.sh --install` also saves a verified copy of the installed Portal
+  under `~/Library/Application Support/RexPortal/Backups` and replaces
+  `/Applications/Portal.app`. Quit the installed app first.
+- `scripts/install-notarized.sh` retries installation of an already stapled
+  build without a second submission.
+
+To notarize an existing candidate, unpack its ZIP and use
+`/opt/bru/bin/bru run "$PWD/scripts/build-notarize-app.sh" "/absolute/path/to/Portal.app"`.
+None of these commands publishes a release.
+
 ## Before public distribution
 
 - Confirm the upstream import, icon, completion data and included license notices
@@ -22,11 +45,8 @@ source archive with the matching binary. The ZIP is **pre-notarization**.
 - For a new Rex version, use an isolated test machine. Review server identity,
   CLI signature and protocol changes before changing both exact build checks
   in `RexStream.swift` and `probe-rex-stream.py`. Rerun the full candidate build.
-- After approval for external submission, submit the candidate ZIP to Apple with
-  `xcrun notarytool submit` using a configured keychain profile and wait for
-  acceptance. Inspect the submission log. Extract the original ZIP, staple the
-  ticket to the app with `xcrun stapler staple`, then run `xcrun stapler validate`
-  and `spctl --assess --type execute --verbose=4` on the app.
+- After approval for external submission, notarize the exact candidate using the
+  helper above. Run `spctl --assess --type execute --verbose=4` on the stapled app.
 - Repackage the stapled app with `ditto -c -k --keepParent --sequesterRsrc`.
   Recompute SHA-256 for the final ZIP. Verify the extracted copy again.
 - Test a quarantined copy on a clean Apple silicon Mac without developer tools,

@@ -27,32 +27,6 @@ struct AgentPane: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Label("Agent", systemImage: "sparkles").font(.headline)
-                Spacer()
-                if let job {
-                    Menu {
-                        ForEach(jobs) { item in
-                            Button {
-                                selection = item.id
-                            } label: {
-                                Text("\(item.id) · \(item.result ?? item.machine ?? "Queued")").lineLimit(1)
-                            }
-                        }
-                    } label: {
-                        Text("\(job.kind == "issue" ? "Issue" : "PR") #\(job.number) · \(job.machine ?? "Queued")")
-                    }
-                    .fixedSize()
-                    .help("Switch agent sessions")
-                }
-                SettingsLink { Image(systemName: "gearshape") }
-                    .buttonStyle(.borderless)
-                    .help("Agent priority in GitHub settings")
-            }
-            .padding(.horizontal, 14)
-            .frame(height: 48)
-            Divider()
-
             if model.agentRepositories.isEmpty {
                 ContentUnavailableView("No GitHub repository", systemImage: "sparkles")
             } else if !model.github.connected {
@@ -66,16 +40,21 @@ struct AgentPane: View {
             } else {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(model.agentRepositories, id: \.self) { repo in
-                        Toggle(repo, isOn: Binding(
-                            get: { model.github.agents?.enabled.contains(repo) == true },
-                            set: { enabled in
-                                if enabled { pending = repo }
-                                else { model.githubAction(.agentMode(repo, false)) }
-                            }))
-                            .toggleStyle(.switch)
-                            .controlSize(.small)
-                            .disabled(model.github.agents == nil)
-                            .help("Review new issues and pull requests with Codex")
+                        HStack {
+                            Text(repo).lineLimit(1).truncationMode(.middle).help(repo)
+                            Spacer()
+                            Toggle(repo, isOn: Binding(
+                                get: { model.github.agents?.enabled.contains(repo) == true },
+                                set: { enabled in
+                                    if enabled { pending = repo }
+                                    else { model.githubAction(.agentMode(repo, false)) }
+                                }))
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                                .controlSize(.small)
+                                .disabled(model.github.agents == nil)
+                                .help("Review new issues and pull requests with Codex")
+                        }
                     }
                     if let error = model.github.agentError {
                         Text(error).foregroundStyle(.red).textSelection(.enabled)
@@ -85,6 +64,22 @@ struct AgentPane: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Divider()
 
+                if let job {
+                    Menu {
+                        ForEach(jobs) { item in
+                            Button {
+                                selection = item.id
+                            } label: {
+                                Text("\(item.id) · \(item.result ?? item.machine ?? "Queued")").lineLimit(1)
+                            }
+                        }
+                    } label: {
+                        Text("\(job.kind == "issue" ? "Issue" : "PR") #\(job.number) · \(job.machine ?? "Queued")")
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .help("Switch agent sessions")
+                }
                 if let job, let state = model.github.agents {
                     if let machine = job.machine {
                         let host = model.configuration.hosts.first { $0.machine == machine }
@@ -114,8 +109,12 @@ struct AgentPane: View {
                     .font(.caption)
                     .padding(12)
                 } else {
+                    let watching = model.agentRepositories.contains { model.github.agents?.enabled.contains($0) == true }
                     ContentUnavailableView("No agent sessions yet", systemImage: "terminal",
-                        description: Text("Enable a repository to start Codex when someone opens an issue or pull request."))
+                        description: Text(watching
+                            ? "Waiting for a new issue or pull request."
+                            : "Enable a repository to start Codex when someone opens an issue or pull request."))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 }
             }
         }
@@ -134,45 +133,32 @@ struct RepositoryStatsPane: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Label("GitHub", systemImage: "chart.bar").font(.headline)
-                Spacer()
-                Button("Refresh", systemImage: "arrow.clockwise") { model.githubAction(.refresh) }
-                    .labelStyle(.iconOnly).buttonStyle(.borderless)
-                    .disabled(!model.github.connected)
-                    .help("Refresh GitHub data")
-            }
-            .padding(.horizontal, 14)
-            .frame(height: 48)
-            Divider()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    if model.agentRepositories.isEmpty {
-                        Text("No GitHub remote").foregroundStyle(.secondary)
-                    }
-                    ForEach(model.agentRepositories, id: \.self) { repo in
-                        if let url = URL(string: "https://github.com/" + repo) {
-                            Link(repo, destination: url)
-                                .font(.headline).textSelection(.enabled)
-                            if let counts = model.github.counts[repo] {
-                                statistic("Stars", "star", counts.stars, url.appendingPathComponent("stargazers"))
-                                statistic("Open issues", "circle.dotted", counts.issues, url.appendingPathComponent("issues"))
-                                statistic("Open PRs", "arrow.triangle.pull", counts.pullRequests, url.appendingPathComponent("pulls"))
-                            } else if model.github.connected {
-                                Text("Statistics unavailable").foregroundStyle(.secondary)
-                                Button("Repository Access…") { model.githubAction(.installations) }
-                                    .disabled(model.github.installationURL == nil)
-                            } else {
-                                Text("Connect GitHub for repository statistics.").foregroundStyle(.secondary)
-                            }
-                            Divider()
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                if model.agentRepositories.isEmpty {
+                    Text("No GitHub remote").foregroundStyle(.secondary)
+                }
+                ForEach(model.agentRepositories, id: \.self) { repo in
+                    if let url = URL(string: "https://github.com/" + repo) {
+                        if repo != model.agentRepositories.first { Divider() }
+                        Link(repo, destination: url)
+                            .font(.headline).textSelection(.enabled)
+                        if let counts = model.github.counts[repo] {
+                            statistic("Stars", "star", counts.stars, url.appendingPathComponent("stargazers"))
+                            statistic("Open issues", "circle.dotted", counts.issues, url.appendingPathComponent("issues"))
+                            statistic("Open PRs", "arrow.triangle.pull", counts.pullRequests, url.appendingPathComponent("pulls"))
+                        } else if model.github.connected {
+                            Text("Statistics unavailable").foregroundStyle(.secondary)
+                            Button("Repository Access…") { model.githubAction(.installations) }
+                                .disabled(model.github.installationURL == nil)
+                        } else {
+                            Text("Connect GitHub for repository statistics.").foregroundStyle(.secondary)
                         }
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(14)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14)
         }
         .background(.background.secondary)
     }

@@ -1894,6 +1894,9 @@ struct ProjectBrowserView: View {
     @State private var projectSelection: String?
     @AppStorage("git-tree-column-width") private var gitTreeColumnWidth = 440.0
     @State private var initialGitTreeColumnWidth: Double
+    @State private var hostPaneWidth: CGFloat = 410
+    @State private var agentPaneWidth: CGFloat = 430
+    @State private var statsPaneWidth: CGFloat = 210
 
     init(model: AppModel, defaults: UserDefaults = .standard) {
         self.model = model
@@ -2006,21 +2009,54 @@ struct ProjectBrowserView: View {
                     if model.showsCommitDiff {
                         ProjectDetailView(model: model)
                     } else if let name = model.selectedProjectName {
-                        if model.showsProjectHostTabs {
-                            ProjectHostHeader(model: model)
-                            Divider()
-                        }
                         HostControls(project: name, model: model)
                     } else {
                         ContentUnavailableView("Select a Project", systemImage: "sidebar.left")
                     }
                 }
                 .frame(minWidth: 410, idealWidth: 600, maxWidth: .infinity, maxHeight: .infinity)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { hostPaneWidth = $0 }
                 AgentPane(model: model)
                     .id(model.selectedProjectName)
-                    .frame(minWidth: 430, idealWidth: 520, maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(minWidth: 430, idealWidth: 520, maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { agentPaneWidth = $0 }
                 RepositoryStatsPane(model: model)
                     .frame(minWidth: 210, idealWidth: 244, maxWidth: 350, maxHeight: .infinity)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { statsPaneWidth = $0 }
+            }
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    // Mirror the split widths so each heading tracks its divider during resizing.
+                    HStack(spacing: 0) {
+                        ZStack {
+                            if model.showsProjectHostTabs {
+                                ProjectHostHeader(model: model).fixedSize()
+                            }
+                        }
+                        .frame(width: max(0, hostPaneWidth - 12))
+                        HStack {
+                            Label("Agent", systemImage: "sparkles").font(.headline)
+                            Spacer()
+                            SettingsLink { Image(systemName: "gearshape") }
+                                .help("Agent priority in GitHub settings")
+                        }
+                        .padding(.horizontal, 14)
+                        .frame(width: agentPaneWidth)
+                        HStack {
+                            Label("GitHub", systemImage: "chart.bar").font(.headline)
+                            Spacer()
+                            Button("Refresh", systemImage: "arrow.clockwise") { model.githubAction(.refresh) }
+                                .labelStyle(.iconOnly)
+                                .disabled(!model.github.connected)
+                                .help("Refresh GitHub data")
+                        }
+                        .padding(.leading, 14)
+                        .frame(width: max(0, statsPaneWidth - 12))
+                    }
+                    .labelStyle(.titleAndIcon)
+                    .buttonStyle(.borderless)
+                }
+                .sharedBackgroundVisibility(.hidden)
             }
         }
         .focusedSceneValue(\.projectTerminalCommandsEnabled, model.showsProjectTerminal)
@@ -2701,7 +2737,6 @@ private struct ProjectHostHeader: View {
             }
         }
         .glassEffect()
-        .frame(height: 48)
     }
 }
 

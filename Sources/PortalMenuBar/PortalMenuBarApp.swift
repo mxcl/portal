@@ -10,6 +10,10 @@ import PortalEngine
 @MainActor
 struct PortalMenuBarApp {
     static func main() {
+        if AgentConsole.isTerminalChild {
+            AgentConsole.run()
+            return
+        }
         let lockURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Portal/menu-helper.lock")
         let lock: Int32

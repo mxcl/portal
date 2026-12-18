@@ -1,5 +1,6 @@
 #if os(macOS)
 import Foundation
+import PortalCore
 
 enum SessionWireProtocol {
     static let currentVersion: UInt16 = 2
@@ -178,20 +179,9 @@ enum SessionWireProtocol {
             let shellPath,
             let environment
         ):
-            let environmentBlob = environment
-                .map { "\($0.key)=\($0.value)" }
-                .sorted()
-                .joined(separator: "\0")
-            return [
-                "ATTACH2",
-                String(version),
-                role.rawValue,
-                base64(clientID),
-                base64(sessionID),
-                base64(workingDirectory),
-                base64(shellPath),
-                base64(environmentBlob)
-            ].joined(separator: " ")
+            return SessionAttachment.encode(version: version, role: role.rawValue, clientID: clientID,
+                                            sessionID: sessionID, directory: workingDirectory,
+                                            shell: shellPath, environment: environment)
         case .joinV2(let version, let role, let clientID, let sessionID):
             return [
                 "JOIN2",

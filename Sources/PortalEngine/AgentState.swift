@@ -1,5 +1,6 @@
 #if os(macOS)
 import Foundation
+import CryptoKit
 
 public struct AgentState: Codable, Equatable, Sendable {
     public let enabled: [String]
@@ -7,6 +8,15 @@ public struct AgentState: Codable, Equatable, Sendable {
     public let jobs: [AgentJob]
     let user: Int
     let claim: AgentClaim?
+
+    public func sessionID(for job: AgentJob) -> String {
+        Self.sessionID(user: user, repository: job.repository, number: job.number)
+    }
+
+    static func sessionID(user: Int, repository: String, number: Int) -> String {
+        let key = "\(user)/\(repository)#\(number)"
+        return "agent-" + SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
 }
 
 public struct AgentJob: Codable, Equatable, Sendable, Identifiable {

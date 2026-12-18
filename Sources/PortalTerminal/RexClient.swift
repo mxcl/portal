@@ -12,6 +12,8 @@ struct RexBinding: Codable {
     let block: String
     let id: String
     var metadata: SessionMetadata
+    var backend: String?
+    var journalURL: URL { Self.directory.appendingPathComponent(id + ".vt") }
 
     private static var directory: URL {
         FileManager.default.homeDirectoryForCurrentUser
@@ -21,8 +23,10 @@ struct RexBinding: Codable {
     static func load(_ id: String) throws -> Self {
         guard UUID(uuidString: id) != nil else { throw RexError("Invalid local session ID") }
         let url = directory.appendingPathComponent(id + ".json")
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .secondsSince1970
         guard let data = try? Data(contentsOf: url),
-              let binding = try? JSONDecoder().decode(Self.self, from: data),
+              let binding = try? decoder.decode(Self.self, from: data),
               binding.id == id, binding.session.hasPrefix("session:"), binding.block.hasPrefix("block:")
         else { throw RexError("No Rex binding for this terminal. Open a new tab.") }
         return binding
@@ -37,6 +41,7 @@ struct RexBinding: Codable {
     }
 
     func forget() {
+        try? FileManager.default.removeItem(at: journalURL)
         try? FileManager.default.removeItem(at: Self.directory.appendingPathComponent(id + ".json"))
     }
 
@@ -44,7 +49,7 @@ struct RexBinding: Codable {
         let live = try RexClient.sessionIDs()
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
         return files.compactMap { file in
-            guard let binding = try? load(file.deletingPathExtension().lastPathComponent),
+            guard file.pathExtension == "json", let binding = try? load(file.deletingPathExtension().lastPathComponent),
                   live.contains(binding.session) else { return nil }
             return binding.metadata
         }
@@ -187,6 +192,12 @@ final class RexClient {
         return value
     end
     local function perform(q)
+        if q.method == "ticket" then
+            local result, err = rex.call("data.connect", {session_id=rex.session_id,
+                block_id=q.args.block, data_ref_id="terminal", subprotocol="rex.data.terminal.v1"})
+            if not result then error(tostring(err)) end
+            return result
+        end
         if q.method == "idle" then
             local p = call("process", {})
             return {idle=p.foreground and p.child and p.foreground.pid == p.child.pid}

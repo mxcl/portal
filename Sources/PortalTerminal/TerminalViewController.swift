@@ -6362,7 +6362,7 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
             else {
                 return
             }
-            tab.outputProcessor.enqueueShellOutput("\u{1B}]133;D;130\u{7}")
+            tab.session.recordInterruptedCommand()
         }
     }
 
@@ -6400,6 +6400,7 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
             \(PortalCommandEnvelope.inputSetupScript)
             PROMPT=''
             RPROMPT=''
+            PS2=''
             unsetopt prompt_cr prompt_sp 2>/dev/null || true
             printf '\\033]133;R;%s\\a' "$(pwd | base64)"
 

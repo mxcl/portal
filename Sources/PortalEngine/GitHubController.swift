@@ -18,6 +18,7 @@ public final class GitHubController: NSObject, UNUserNotificationCenterDelegate 
     private var agentPoll: Task<Void, Never>?
     private var agentWork: Task<Void, Never>?
     private var agentChecking = false
+    private var agentCheckPending = false
     private var toolCheck: (date: Date, user: Int)?
     private var liveTask: Task<Void, Never>?
     private var liveSocket: URLSessionWebSocketTask?
@@ -114,6 +115,7 @@ public final class GitHubController: NSObject, UNUserNotificationCenterDelegate 
     }
 
     public func shutdown() {
+        ready = false
         agentPoll?.cancel()
         agentWork?.cancel()
         task?.cancel()
@@ -292,13 +294,17 @@ public final class GitHubController: NSObject, UNUserNotificationCenterDelegate 
     }
 
     private func checkAgents() {
-        guard !agentChecking, let credential, let model else { return }
+        guard ready, let credential, let model else { return }
+        guard !agentChecking else { agentCheckPending = true; return }
+        agentCheckPending = false
         agentChecking = true
         agentPoll?.cancel()
         agentPoll = Task { [self] in
             defer {
                 agentChecking = false
-                if !Task.isCancelled, model.github.agents?.enabled.isEmpty == false {
+                if !Task.isCancelled, agentCheckPending {
+                    checkAgents()
+                } else if !Task.isCancelled, model.github.agents?.enabled.isEmpty == false {
                     agentPoll = Task { [weak self] in
                         do { try await Task.sleep(for: .seconds(12)) } catch { return }
                         self?.checkAgents()
@@ -310,7 +316,7 @@ public final class GitHubController: NSObject, UNUserNotificationCenterDelegate 
                 var unavailable: String?
                 if let current = model.github.agents, !current.enabled.isEmpty, agentWork == nil, !model.isPaused {
                     do {
-                        if toolCheck == nil || toolCheck!.date.timeIntervalSinceNow < -300 {
+                        if (toolCheck?.date.timeIntervalSinceNow ?? -.infinity) < -300 {
                             let user = try await Task.detached(priority: .utility) { try AgentWorker.checkTools() }.value
                             toolCheck = (Date(), user)
                         }
@@ -320,8 +326,11 @@ public final class GitHubController: NSObject, UNUserNotificationCenterDelegate 
                     } catch { unavailable = error.localizedDescription }
                 }
                 let state = try await exchangeAgents(input, session: credential.session)
-                model.github.agents = state
-                model.github.agentError = unavailable
+                if model.github.agents?.enabled.isEmpty != false && !state.enabled.isEmpty {
+                    agentCheckPending = true
+                }
+                if model.github.agents != state { model.github.agents = state }
+                if model.github.agentError != unavailable { model.github.agentError = unavailable }
                 if let job = state.claim, input.available.contains(job.repository) {
                     startAgent(job, user: state.user, session: credential.session)
                 }

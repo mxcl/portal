@@ -852,6 +852,7 @@ final class AppModel: ObservableObject {
         recordNavigation()
         paletteNavigation = UUID()
         terminalSource = nil
+        if selectedTab == .agent { selectedTab = .info }
         selectedProjectName = name
         if let name { UserDefaults.standard.set(name, forKey: selectedProjectKey) }
         else { UserDefaults.standard.removeObject(forKey: selectedProjectKey) }
@@ -2008,7 +2009,7 @@ struct ProjectBrowserView: View {
                 ProjectDetailView(model: model)
             } else if let name = model.selectedProjectName {
                 Group {
-                    if model.selectedTab == .agent {
+                    if model.selectedTab == .agent, !model.agentRepositories.isEmpty {
                         AgentPane(model: model)
                     } else {
                         HostControls(project: name, model: model)

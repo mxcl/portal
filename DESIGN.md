@@ -874,3 +874,29 @@ Progress is transient and scoped to the running helper; restarted or replaced
 helpers cannot update the new helper's state. This reporting channel does not
 change peer protocol, persistent ordering, or the per-ref atomicity and eventual
 consistency contract.
+
+## GitHub Agent mode
+
+The right pane’s Agent tab enables future openings for one GitHub repository
+and account. Settings → GitHub orders Macs connected to the same account.
+Each helper advertises checked-out projects when sync is active, Codex and gh
+are signed in, and its worker is free. An enabled helper checks the relay every
+12 seconds and on GitHub wakes. The relay serializes claims in SQLite. The
+highest-ranked recently available Mac has a 20-second head start. Unconfirmed
+reservations expire after 60 seconds. A confirmed run is never reassigned
+automatically because a GitHub write may already have succeeded. An interrupted
+run is marked after an hour. Disabling cancels queued work and rejects further
+publication confirmations. Already submitted actions may finish.
+
+Signed opening events are deduplicated by GitHub account, repository ID and
+issue/PR number. All new issues are triaged, including reports without labels.
+The helper calls Codex in a temporary directory with read-only sandboxing,
+shell and web search disabled, and structured output. It passes the report
+and diff or a bounded file list and selected source blobs. The helper alone
+uses gh to post comments and reviews, create fixes on new codex/stargate-*
+branches, and merge by exact head SHA. No local Git refs or worktrees change.
+Fix PRs on those branches are monitored by the originating worker. Merge
+requires a non-draft PR against the default branch, a clean GitHub merge state,
+no outstanding review requirement, and successful checks. The worker waits up
+to 15 minutes for CI. Missing checks leave the PR open. The relay stores the
+latest outcome for each opening and returns the 100 most recent jobs.

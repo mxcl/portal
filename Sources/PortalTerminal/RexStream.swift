@@ -63,12 +63,12 @@ final class RexStream {
     private var source: DispatchSourceRead?
     private var decoder = StreamTextDecoder()
 
-    init(client: RexClient, block: String, helper: URL) throws {
+    init(client: RexClient, block: String, markerID: UUID, helper: URL) throws {
         let path = try RexServer.socket()
         let result = try client.request("ticket", ["block": block])
         guard let ticket = result["ticket"] as? String else { throw RexError("Missing Rex stream ticket") }
         process.executableURL = helper
-        process.arguments = [path]
+        process.arguments = [path, markerID.uuidString]
         process.standardInput = input
         process.standardOutput = output
         try process.run()

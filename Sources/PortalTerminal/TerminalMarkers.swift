@@ -109,12 +109,27 @@ struct PortalMarkerParser: Sendable {
 
             appendText(String(buffer[..<start.lowerBound]), to: &events)
             buffer.removeSubrange(..<start.lowerBound)
-            guard let end = buffer.firstIndex(of: "\u{7}") else { break }
+            // An incomplete OSC must not swallow a later marker or accumulate
+            // unbounded output. Accept both BEL and the standard ST terminator.
             let markerStart = buffer.index(buffer.startIndex, offsetBy: Self.prefix.count)
+            guard let end = buffer[markerStart...].firstIndex(where: { $0 == "\u{7}" || $0 == "\u{1b}" }) else {
+                if buffer.utf8.count > 256 * 1024 { buffer.removeAll() }
+                break
+            }
+            var terminator = end
+            if buffer[end] == "\u{1b}" {
+                let next = buffer.index(after: end)
+                guard next != buffer.endIndex else { break }
+                guard buffer[next] == "\\" else {
+                    buffer.removeSubrange(..<end)
+                    continue
+                }
+                terminator = next
+            }
             events.append(.marker(PortalMarker(
                 rawValue: String(buffer[markerStart..<end])
             )))
-            buffer.removeSubrange(...end)
+            buffer.removeSubrange(...terminator)
         }
         return events
     }
@@ -134,6 +149,28 @@ struct PortalMarkerParser: Sendable {
         } else {
             events.append(.text(text))
         }
+    }
+}
+
+/// Ordinary OSC 133 from nested shells, logs, and remote programs must not
+/// finish a Portal command or populate the editor. Strip the session tag before
+/// journaling so existing local transcripts keep the same replay format.
+/// This distinguishes accidental or remote output, not hostile local processes.
+struct LivePortalMarkers {
+    private var parser = PortalMarkerParser()
+    let id: UUID
+
+    mutating func consume(_ text: String) -> String {
+        let prefix = id.uuidString + ";"
+        return parser.consume(text).map { event -> String in
+            switch event {
+            case .text(let text): return text
+            case .marker(let marker):
+                let raw = marker.rawValue
+                guard raw.hasPrefix(prefix) else { return "" }
+                return "\u{1b}]133;" + raw.dropFirst(prefix.count) + "\u{7}"
+            }
+        }.joined()
     }
 }
 

@@ -83,8 +83,10 @@ final class PtySession {
 
     private func connect(_ target: RexBinding, replay: Bool) throws {
         guard let helper else { throw RexError("Missing Rex stream helper") }
+        guard let markerID = UUID(uuidString: target.id) else { throw RexError("Invalid terminal session ID") }
+        var markers = LivePortalMarkers(id: markerID)
         let connection = try RexClient(target)
-        let channel = try RexStream(client: connection, block: target.block, helper: helper)
+        let channel = try RexStream(client: connection, block: target.block, markerID: markerID, helper: helper)
         if let geometry {
             _ = try connection.request("resize", ["rows": Int(geometry.rows), "columns": Int(geometry.cols)])
         }
@@ -97,7 +99,7 @@ final class PtySession {
         if replay { onHistoryOutput?(history) }
         channel.listen(on: queue, receive: { [weak self] text in
             guard let self, !self.stopped else { return }
-            self.deliver(text)
+            self.deliver(markers.consume(text))
         }, ended: { [weak self] in
             guard let self, !self.stopped else { return }
             // The helper already attempted byte resume. Never reissue shell input.
@@ -183,15 +185,19 @@ final class PtySession {
             claimGrid(force: true)
             try? FileManager.default.removeItem(at: binding.statusURL)
             let script = prefix + PortalCommandEnvelope.shellScript(for: command,
-                exitsShellAfterCompletion: exitsShellAfterCompletion, statusURL: binding.statusURL)
+                exitsShellAfterCompletion: exitsShellAfterCompletion, statusURL: binding.statusURL,
+                markerID: UUID(uuidString: binding.id))
             send("write", ["data": script])
         }
     }
 
     func writeEnvelope(_ script: String) {
         queue.async { [self] in
+            guard let binding, let id = UUID(uuidString: binding.id) else { return }
             interruptGeneration += 1
-            send("write", ["data": script])
+            // Only the two fixed startup scripts pass through here.
+            let tagged = script.replacingOccurrences(of: "\\033]133;R;", with: "\\033]133;\(id.uuidString);R;")
+            send("write", ["data": tagged])
         }
     }
 

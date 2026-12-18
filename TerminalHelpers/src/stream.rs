@@ -46,14 +46,15 @@ fn open(path: &str, hello: Vec<u8>) -> Result<Channel> {
 // retaining partial delimiters across frames. Never treat an arbitrary ST as EOF.
 struct Decoder {
     prefix: Vec<u8>,
+    marker_id: String,
     pending: Vec<u8>,
     ready: bool,
     received: u64,
 }
 
 impl Decoder {
-    fn new(nonce: u64) -> Self {
-        Self { prefix: format!("\x1b_rex1;{nonce};").into_bytes(),
+    fn new(nonce: u64, marker_id: String) -> Self {
+        Self { marker_id, prefix: format!("\x1b_rex1;{nonce};").into_bytes(),
                pending: Vec::new(), ready: false, received: 0 }
     }
 
@@ -99,7 +100,7 @@ impl Decoder {
                 }
                 // Local journal record only. Keep the resize ordered with the VT
                 // bytes that use it, including during byte resume and replay.
-                write!(out, "\x1b]133;G;{rows};{cols}\x07")?;
+                write!(out, "\x1b]133;{};G;{rows};{cols}\x07", self.marker_id)?;
             } else if !self.ready {
                 return Err("No initial Rex resize".into());
             }
@@ -125,7 +126,8 @@ fn run() -> Result<()> {
         std::process::exit(0);
     });
     let mut channel = open(&path, hello)?;
-    let mut decoder = Decoder::new(channel.nonce);
+    let marker_id = std::env::args().nth(2).ok_or("Missing session ID")?;
+    let mut decoder = Decoder::new(channel.nonce, marker_id);
     let mut out = io::stdout().lock();
     let mut resumed = false;
     loop {
@@ -169,10 +171,10 @@ mod tests {
     fn fragmented_snapshot_controls_and_live_output() {
         let data = b"GHOSTSNP\x1b\\\x1b_rex1;42;{\"type\":\"resize\",\"rows\":59,\"cols\":189}\x1b\\\x1b]133;C;YWJj\x07hi\x1b_rex1;42;{\"type\":\"resize\",\"rows\":44,\"cols\":137}\x1b\\\x1b]133;D;0\x07";
         for size in 1..=data.len() {
-            let mut decoder = Decoder::new(42);
+            let mut decoder = Decoder::new(42, "test".into());
             let mut out = vec![];
             for chunk in data.chunks(size) { decoder.feed(chunk, &mut out).unwrap(); }
-            assert_eq!(out, b"\x01\x1b]133;G;59;189\x07\x1b]133;C;YWJj\x07hi\x1b]133;G;44;137\x07\x1b]133;D;0\x07");
+            assert_eq!(out, b"\x01\x1b]133;test;G;59;189\x07\x1b]133;C;YWJj\x07hi\x1b]133;test;G;44;137\x07\x1b]133;D;0\x07");
             assert_eq!(decoder.received, data.len() as u64);
         }
     }
@@ -180,7 +182,7 @@ mod tests {
     #[test]
     fn incompatible_snapshot_never_reports_ready() {
         let mut out = vec![];
-        assert!(Decoder::new(1).feed(b"unknown", &mut out).is_err());
+        assert!(Decoder::new(1, "test".into()).feed(b"unknown", &mut out).is_err());
         assert!(out.is_empty());
     }
 }

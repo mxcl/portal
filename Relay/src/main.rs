@@ -168,7 +168,7 @@ async fn open_database(path: &Path) -> Result<(SqlitePool, File)> {
                 .execute(&mut *tx)
                 .await?;
         }
-        1 | 2 => {}
+        1..=3 => {}
         _ => anyhow::bail!("Unsupported SQLite schema version: {version}"),
     }
     if version < 2 {
@@ -179,9 +179,19 @@ async fn open_database(path: &Path) -> Result<(SqlitePool, File)> {
             .execute(&mut *tx)
             .await?;
     }
+    if version < 3 {
+        sqlx::raw_sql(include_str!("../migration-3.sql"))
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("PRAGMA user_version=3")
+            .execute(&mut *tx)
+            .await?;
+    }
     tx.commit().await?;
     Ok((db, lock))
 }
+
+mod agent;
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -224,6 +234,7 @@ async fn main() -> Result<()> {
         .route("/webhook", post(webhook))
         .route("/connect", post(connect))
         .route("/oauth/hello", get(hello))
+        .route("/agent", post(agent::exchange))
         .route("/sync", post(sync))
         .route("/events", get(events))
         .route("/ack", post(ack))
@@ -1384,6 +1395,9 @@ async fn webhook(
         .bind(repo_id)
         .fetch_all(&mut *tx)
         .await?;
+        if !tracked.is_empty() {
+            agent::enqueue(&mut tx, repo_id, &event, &payload).await?;
+        }
         for row in tracked {
             let device: Uuid = row.get("device");
             let repo: String = row.get("repository");

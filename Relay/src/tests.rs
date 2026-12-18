@@ -251,7 +251,7 @@ async fn durable_pending_work_and_deduplication() -> Result<()> {
         sqlx::query_scalar::<_, i64>("PRAGMA user_version")
             .fetch_one(&db)
             .await?,
-        2
+        3
     );
     assert!(
         sqlx::query_scalar::<_, i64>("SELECT next_poll_at FROM inbox_limits WHERE user_id=42")

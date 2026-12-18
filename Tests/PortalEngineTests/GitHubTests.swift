@@ -229,3 +229,26 @@ func githubVisibilityLeaseExpires() async throws {
     #expect(transitions == [true, false, true, false])
 }
 #endif
+
+#if os(macOS)
+@Test("Inbound-only tag catch-up checks GitHub once for each new gap")
+func githubPeerTagCatchUp() throws {
+    var catchUp = GitHubTagCatchUp()
+    func requests(_ refs: [String]) -> [GitHubTagCatchUp.Target] {
+        let project = PeerProject(name: "checkout", placement: .checkedOut, projectID: "id",
+                                  githubRepositories: ["test/project"])
+        let snapshot = RepositorySnapshot(commits: [], references: refs.map { RepositoryReference(fullName: $0, oid: "abc") },
+                                          head: nil, branches: [])
+        let observation = ObservedProject(project: project, snapshot: snapshot, status: "", revision: UUID())
+        return catchUp.requests(local: [project.name: observation])
+    }
+    let known = ["refs/sync/Laptop/expired/time/token/tags/v0", "refs/sync/Laptop/tags/v1", "refs/tags/v1"]
+    #expect(requests(known).isEmpty)
+    let privateTag = known + ["refs/sync/Laptop/tags/private/local"]
+    #expect(requests(privateTag).map(\.repository) == ["test/project"])
+    #expect(requests(privateTag).isEmpty)
+    let next = privateTag + ["refs/sync/Laptop/tags/release/v2"]
+    #expect(requests(next).count == 1)
+    #expect(requests(next + ["refs/tags/release/v2"]).isEmpty)
+}
+#endif

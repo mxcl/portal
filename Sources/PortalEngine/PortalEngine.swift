@@ -141,6 +141,9 @@ public final class EngineModel: ObservableObject {
     private var backupFullRefreshPending = false
     @Published private var observedProjects: [UUID: [String: ObservedProject]] = [:]
     private var projectObservations: [String: ProjectObservation] = [:]
+    private var localObservations: [String: ObservedProject] = [:]
+    private var tagCatchUp = GitHubTagCatchUp()
+    private var tagTask: Task<Void, Never>?
     private var observingProjects = false
     private var renameOperation: ProjectRename.Operation?
     @Published private var projectObservationErrors: [String: String] = [:]
@@ -310,6 +313,7 @@ public final class EngineModel: ObservableObject {
 
     public func shutdown() {
         observingProjects = false
+        tagTask?.cancel()
         projectObservations.values.forEach { $0.stop() }
         projectObservations = [:]
         stopProcesses()
@@ -332,6 +336,7 @@ public final class EngineModel: ObservableObject {
     public func resume() {
         guard isConfigured else { return }
         isPaused = false
+        checkGitHubTags()
         do { try launchAll() } catch { fail(error) }
     }
 
@@ -1086,6 +1091,7 @@ public final class EngineModel: ObservableObject {
             var updated = configuration
             try updated.discoverLocal(projects.map(\.name))
             if configuration != updated { configuration = updated }
+            localObservations = change.projects
             let local = change.projects.mapValues(\.project)
             let statuses = change.projects.mapValues(\.status)
             if localProjects != local { localProjects = local }
@@ -1095,7 +1101,41 @@ public final class EngineModel: ObservableObject {
             try save()
             restartIfRunning()
         }
+        if hostID == nil { checkGitHubTags() }
         refreshBackupItems()
+    }
+
+    private func checkGitHubTags() {
+        guard observingProjects, !isPaused, tagTask == nil, !localObservations.isEmpty else { return }
+        let requests = tagCatchUp.requests(local: localObservations)
+        guard !requests.isEmpty else { return }
+        tagTask = Task {
+            defer {
+                tagTask = nil
+                // A snapshot may have arrived during a fetch.
+                checkGitHubTags()
+            }
+            for target in requests {
+                let repository = Repository(name: target.name, url: expandedRoot.appendingPathComponent(target.name))
+                for attempt in 0...1 {
+                    guard !isPaused, !Task.isCancelled else {
+                        tagCatchUp = GitHubTagCatchUp()
+                        return
+                    }
+                    let peers = configuration.hosts.map(\.machine) + [configuration.machine]
+                    do {
+                        try await Task.detached(priority: .utility) {
+                            try repository.catchUpGitHubTags(repository: target.repository, projectID: target.id,
+                                                           peerMachines: peers)
+                        }.value
+                        break
+                    } catch {
+                        if attempt == 0 { try? await Task.sleep(for: .seconds(10)) }
+                        else { appendLog("GitHub tag catch-up failed for \(target.name). Check origin access and tag conflicts.") }
+                    }
+                }
+            }
+        }
     }
 
     private func recordInspection(_ inspection: PeerInspection, hostID: UUID,

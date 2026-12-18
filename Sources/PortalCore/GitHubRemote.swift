@@ -113,17 +113,31 @@ extension Repository {
                              "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules",
                              "--no-auto-maintenance", "--prune", "--refmap=", "--", remote.url,
                              "+refs/heads/*:\(prefix)*"], environment: ["GIT_TERMINAL_PROMPT": "0"])
-            if remote.name == "origin" {
-                let symrefs = try Git.text(["-C", url.path, "for-each-ref", "--format=%(symref)", "refs/tags/"])
-                guard symrefs.isEmpty else {
-                    throw SyncError.invalidConfiguration("GitHub tag destination contains symbolic refs")
-                }
-                // Tags are never forced or pruned, even when local fetch configuration requests it.
-                _ = try Git.run(["-C", url.path, "-c", "fetch.pruneTags=false", "fetch",
-                                 "--no-tags", "--no-prune", "--no-write-fetch-head", "--no-recurse-submodules",
-                                 "--no-auto-maintenance", "--refmap=", "--", remote.url,
-                                 "refs/tags/*:refs/tags/*"], environment: ["GIT_TERMINAL_PROMPT": "0"])
-            }
+            if remote.name == "origin" { try fetchOriginTags(remote) }
         }
+    }
+
+    /// Peer information is only a wake-up hint. The local GitHub origin supplies every ref.
+    public func catchUpGitHubTags(repository: String, projectID: String, peerMachines: [String]) throws {
+        let access = try ProjectAccess(root: url.deletingLastPathComponent(), names: [name])
+        defer { withExtendedLifetime(access) {} }
+        guard placement == .checkedOut, try self.projectID() == projectID,
+              !peerMachines.contains(where: { Validator.remote($0) == "origin" }),
+              let origin = try githubRemotes().first(where: { $0.name == "origin" && $0.repository == repository }),
+              (try? Git.text(["-C", url.path, "config", "--bool", "--get", "remote.origin.mirror"])) != "true"
+        else { return }
+        try fetchOriginTags(origin)
+    }
+
+    private func fetchOriginTags(_ remote: GitHubRemote) throws {
+        let symrefs = try Git.text(["-C", url.path, "for-each-ref", "--format=%(symref)", "refs/tags/"])
+        guard symrefs.isEmpty else {
+            throw SyncError.invalidConfiguration("GitHub tag destination contains symbolic refs")
+        }
+        // Tags are never forced or pruned, even when local fetch configuration requests it.
+        _ = try Git.run(["-C", url.path, "-c", "fetch.pruneTags=false", "fetch",
+                         "--no-tags", "--no-prune", "--no-write-fetch-head", "--no-recurse-submodules",
+                         "--no-auto-maintenance", "--refmap=", "--", remote.url,
+                         "refs/tags/*:refs/tags/*"], environment: ["GIT_TERMINAL_PROMPT": "0"])
     }
 }

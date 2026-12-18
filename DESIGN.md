@@ -655,6 +655,15 @@ namespace are rejected. Git retains responsibility for ref locking and updates;
 per-ref atomicity and eventual consistency remain unchanged. Pausing sync defers
 these fetches. No incoming commit is promoted into local work.
 
+A Mac receiving peer tags can also catch up without its own relay login. At
+startup and on local project changes, a checked-out project with a tag name in
+`refs/sync/<peer>/tags/` missing from `refs/tags/` triggers the same tag-only
+fetch from its configured GitHub origin. Peer tag names and objects never
+supply fetch arguments or local refs. This works for inbound-only Macs. A
+private peer tag absent on GitHub stays private. An unchanged gap triggers
+one check per helper session with one retry on failure. Sync pause defers
+new checks until resume.
+
 Peer inventory optionally includes GitHub repository identities; older peers
 without this field remain readable. Counts are stars, open pull requests and open
 issues (excluding PRs). Only active tracked projects receive notifications.

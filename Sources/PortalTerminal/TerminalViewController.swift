@@ -6946,11 +6946,8 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
         scrollToBottomNow(tab)
         startRunningElapsedUpdates(for: tab)
 
-        let script = shellInputResetPrefixIfNeeded(in: tab) + PortalCommandEnvelope.shellScript(
-            for: command,
-            exitsShellAfterCompletion: exitsShellAfterCompletion
-        )
-        tab.session.writeEnvelope(script)
+        tab.session.writeCommand(command, prefix: shellInputResetPrefixIfNeeded(in: tab),
+                                 exitsShellAfterCompletion: exitsShellAfterCompletion)
         focusInput(for: tab)
     }
 

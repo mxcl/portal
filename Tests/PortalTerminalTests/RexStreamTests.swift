@@ -92,7 +92,7 @@ struct RexStreamTests {
         let polling = try await open(false, missing, fallback)
         defer { polling.stop() }
         #expect(try RexBinding.load(id).backend == "poll")
-        polling.writeEnvelope(PortalCommandEnvelope.shellScript(for: "echo FALLBACK_OK"))
+        polling.writeCommand("echo FALLBACK_OK")
         try await fallback.wait(for: "\u{1b}]133;D;0\u{7}")
         #expect(fallback.value().contains("FALLBACK_OK"))
         #expect(polling.diagnostics().snapshots > 0)
@@ -105,10 +105,19 @@ struct RexStreamTests {
         #expect(try RexBinding.load(id).block == target.block)
         #expect(restored.value().components(separatedBy: "FIRST\rFINAL").count == 2)
         #expect(restored.value().components(separatedBy: "FALLBACK_OK").count == 2)
-        reopened.writeEnvelope(PortalCommandEnvelope.shellScript(for: "echo STREAM_AGAIN"))
+        reopened.writeCommand("echo STREAM_AGAIN; sleep 0.6; (exit 42)")
         try await restored.wait(for: "STREAM_AGAIN")
         #expect(reopened.diagnostics().snapshots == 0)
         reopened.stop()
         _ = reopened.diagnostics()
+        try await Task.sleep(for: .seconds(1))
+        let cold = Log()
+        let final = try await open(false, helper, cold)
+        defer { final.stop() }
+        try await cold.wait(for: "\u{1b}]133;D;42\u{7}")
+        #expect(cold.value().contains("Output may be missing"))
+        #expect(final.diagnostics().snapshots == 0)
+        final.stop()
+        _ = final.diagnostics()
     }
 }

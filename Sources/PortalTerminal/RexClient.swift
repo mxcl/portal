@@ -13,6 +13,7 @@ struct RexBinding: Codable {
     let id: String
     var metadata: SessionMetadata
     var backend: String?
+    var statusURL: URL { Self.directory.appendingPathComponent(id + ".status") }
     var journalURL: URL { Self.directory.appendingPathComponent(id + ".vt") }
 
     private static var directory: URL {
@@ -42,6 +43,7 @@ struct RexBinding: Codable {
 
     func forget() {
         try? FileManager.default.removeItem(at: journalURL)
+        try? FileManager.default.removeItem(at: statusURL)
         try? FileManager.default.removeItem(at: Self.directory.appendingPathComponent(id + ".json"))
     }
 

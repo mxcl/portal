@@ -158,6 +158,11 @@ final class RexJournal {
         count = data.count
     }
 
+    static func unfinished(_ history: String) -> Bool {
+        guard let start = history.range(of: "\u{1b}]133;C;", options: .backwards) else { return false }
+        return !history[start.upperBound...].contains("\u{1b}]133;D;")
+    }
+
     func clear() throws {
         let bytes = Data(try read().utf8)
         if let start = bytes.range(of: Self.start, options: .backwards),

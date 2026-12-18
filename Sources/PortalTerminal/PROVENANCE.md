@@ -5,4 +5,5 @@ The original terminal license is in `TerminalHelpers/LICENSE`.
 
 Rex Portal retains the macOS renderer, command blocks, session catalog and
 completion tools. Rex Server replaces the original session daemon and wire
-protocol. The Rust executable handles completions, command history and Git status.
+protocol. One Rust helper handles completions, command history and Git status.
+A second helper receives the Rex terminal data stream over a local Unix socket.

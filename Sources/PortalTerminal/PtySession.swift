@@ -104,7 +104,9 @@ final class PtySession {
             _ = try connection.request("resize", ["rows": Int(geometry.rows), "columns": Int(geometry.cols)])
         }
         var history = try journal?.read() ?? ""
-        if let helper, !streamFailed && ProcessInfo.processInfo.environment["REX_PORTAL_POLL"] != "1" {
+        // An in-flight polling envelope still emits printable records.
+        let pendingPoll = target.backend == "poll" && RexJournal.unfinished(history)
+        if let helper, !pendingPoll, !streamFailed && ProcessInfo.processInfo.environment["REX_PORTAL_POLL"] != "1" {
             do {
                 stream = try RexStream(client: connection, block: target.block, helper: helper)
             } catch {
@@ -124,6 +126,9 @@ final class PtySession {
             }
         }
         client = connection
+        if RexJournal.unfinished(history) {
+            recoverDetachedCommand(target, generation: interruptGeneration)
+        }
         if replay { onHistoryOutput?(history) }
         if var current = binding {
             current.backend = stream == nil ? "poll" : "stream"
@@ -199,6 +204,35 @@ final class PtySession {
         } catch {
             // A failed write might already have reached the shell. Never resend input.
             disconnect()
+        }
+    }
+
+    // Give queued terminal bytes a chance to finish the block first. Only
+    // polling needs to recheck when an in-flight stream command loses its socket.
+    private func recoverDetachedCommand(_ target: RexBinding, generation: Int) {
+        queue.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            guard let self, !self.stopped, self.client != nil,
+                  generation == self.interruptGeneration else { return }
+            guard let data = try? String(contentsOf: target.statusURL, encoding: .utf8),
+                  data.hasSuffix("\n"), let status = UInt8(data.dropLast()) else {
+                if self.stream == nil {
+                    self.recoverDetachedCommand(target, generation: generation)
+                }
+                return
+            }
+            guard let history = try? self.journal?.read(), RexJournal.unfinished(history) else { return }
+            self.deliver("\r\n[Output may be missing while detached]\r\n\u{1b}]133;D;\(status)\u{7}")
+        }
+    }
+
+    func writeCommand(_ command: String, prefix: String = "", exitsShellAfterCompletion: Bool = false) {
+        queue.async { [self] in
+            guard let binding, !stopped else { return }
+            interruptGeneration += 1
+            try? FileManager.default.removeItem(at: binding.statusURL)
+            let script = prefix + PortalCommandEnvelope.shellScript(for: command,
+                exitsShellAfterCompletion: exitsShellAfterCompletion, statusURL: binding.statusURL)
+            send("write", ["data": stream == nil ? transcript.envelope(script) : script])
         }
     }
 

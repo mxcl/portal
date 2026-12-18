@@ -16,7 +16,7 @@ open ".build/Rex Portal.app"
 ```
 
 The build downloads checksum-pinned Fig completions on first use. It signs the
-app and completion helper with the local Developer ID by default. Set
+app and both Rust helpers with the local Developer ID by default. Set
 `PORTAL_SIGNING_IDENTITY=-` for an ad hoc local build.
 
 ## How it works
@@ -27,31 +27,46 @@ snapshots. The CLI handles server negotiation. The app targets only its own
 saved Rex blocks. Reattachment never resubmits pending input or creates another
 shell. Sessions created by older Portal daemons stay with those daemons.
 
-Rex 1.0.1 does not implement `rex block stream`. Portal polls rendered screens,
-so transient updates can be lost and long scrollbacks can be expensive. The shell
-prints session-specific records for command boundaries, working directory and exit
-status. Portal converts them to OSC 133 for its renderer. They are visible in
-Rex's own scrollback and include base64-encoded command text. Treat the scrollback
-and local session metadata as sensitive. This prototype supports local shells only.
+On the tested Rex 1.0.1 build (API 31, exact commit in `RexServer.supported`),
+`portal-rex-stream` reads live output via `rex.data.terminal.v1` on the local Rex
+Unix socket. The helper validates the handshake and snapshot, then forwards live
+VT bytes including OSC 133. There are no periodic screen reads in this mode.
+Older tabs can import their polling transcript once.
+
+An unknown build, failed handshake or unrecoverable stream loss selects the
+existing CLI screen poller. This requires the Rex control API to remain compatible.
+Set `REX_PORTAL_POLL=1` in the app's environment to force polling. Polling can
+miss transient updates and uses printable command records visible in Rex scrollback.
+The session JSON records the selected backend as `stream` or `poll`. Reopen a
+tab to retry streaming once any polling command has finished.
+
+Portal keeps a private local VT journal beside each binding. It trims the journal
+from 12 MiB to roughly 8 MiB, favoring complete commands. The shell also saves its
+last exit status so a command finishing during a disconnect can be closed on
+replay. Output produced while detached can be missing. Treat transcripts, shell
+history and session metadata as sensitive. Exiting a session removes its binding,
+journal and status file. Quitting the app preserves them.
 
 ## Verify
 
 ```sh
 swift test
 cargo test --locked --manifest-path TerminalHelpers/Cargo.toml
-REX_PORTAL_INTEGRATION=1 swift test --filter RexTests
+REX_PORTAL_INTEGRATION=1 swift test --filter Rex
 ```
 
-The integration test creates and removes a temporary Rex session. It checks the
-shell's parent against the running Rex server PID, changes the terminal size,
-disconnects during a command, checks output and exit status after reattachment,
-and switches in and out of the alternate screen.
+Run the build first. Integration tests use disposable Rex sessions. They verify
+zero screen polls during streaming, force a helper failure, restore both histories,
+and recover an exit code across a disconnect. They also check the
+shell's parent against the running Rex server PID, change the terminal size,
+disconnect during a command, check output and exit status after reattachment,
+and switch in and out of the alternate screen.
 
 For a manual check, run `echo "$REX_BLOCK $$"` in Rex Portal. From a separate
 terminal, use `rex capture -b BLOCK_ID --trim` and compare the output. Quit and
 reopen Rex Portal, then repeat the command to check that the shell PID survived.
 
-## Experimental terminal stream
+## Checking a new Rex build
 
 Run `uv run scripts/probe-rex-stream.py` with the local Rex server running.
 The probe is independent of the app. It checks the server build before creating
@@ -76,10 +91,8 @@ On Rex 1.0.1, API revision 31, the observed behavior was as follows.
   Absence of literal OSC bytes does not establish what the snapshot encodes.
 
 These observations are specific to the tested build. The probe does not decode
-general snapshots or handle backpressure. Before enabling streaming in the app,
-test large transfers, long disconnects and cold starts. Keep a local record of
-command boundaries for replay. Select the backend before shell initialization.
-If a stream fails mid-command, never resend input or bootstrap a replacement shell.
+general snapshots or handle backpressure. Check the probe's build guard and
+rerun the live tests before extending the app's allowlist.
 
 The cold-start check also compares three fresh snapshots with identical visible
 output, varying the OSC 133 command payload and exit code separately. Excluding

@@ -21,8 +21,52 @@ public struct TerminalHost: Equatable, Sendable {
     }
 }
 
+/// A command belongs to an exact project terminal session, even when tabs share a cwd.
+public struct ProjectTerminalCommand: Identifiable, Sendable {
+    public let project: String
+    public let directory: URL
+    public let hostID: String?
+    public let command: String
+    public let terminalLabel: String
+    let sessionRef: SessionRef
+    public var lastRunAt: Date? = nil
+    public var historyIndex: Int = 0
+    public var id: String {
+        [project, directory.path, hostID ?? "local", String(describing: sessionRef.location),
+         sessionRef.sessionID, command].joined(separator: "\0")
+    }
+}
+
+/// Owns project terminals for the lifetime of the app, including while another pane is visible.
 @MainActor
 public final class TerminalWorkspace: ObservableObject {
+    public enum Activity { case running, unviewed }
+    @Published public private(set) var projectActivities: [String: Activity] = [:]
+    public enum TerminalState { case active, waiting }
+    @Published public private(set) var projectTerminalStates: [String: TerminalState] = [:]
+    @Published public private(set) var projectOutputAt: [String: Date] = [:]
+
+    func recordProjectOutput(_ project: String, at date: Date = Date()) {
+        // Coalesce busy streams; the sidebar needs a visible pulse, not every byte.
+        if let previous = projectOutputAt[project], date.timeIntervalSince(previous) < 0.2 { return }
+        projectOutputAt[project] = date
+    }
+
+    private var controllerProjects: [String: String] = [:]
+
+    private func refreshProjectActivity(_ project: String) {
+        let activities = controllers.compactMap { key, controller in
+            controllerProjects[key] == project ? controller.projectActivity : nil
+        }
+        projectActivities[project] = activities.contains(.running) ? .running : activities.first
+        let states = controllers.compactMap { key, controller in
+            controllerProjects[key] == project ? controller.projectTerminalState : nil
+        }
+        projectTerminalStates[project] = states.contains(.active) ? .active : states.first
+    }
+
+    private var controllers: [String: TerminalViewController] = [:]
+    private var activeController: TerminalViewController?
     private var windows: [NSWindow] = []
     private struct ClosedWindow {
         let session: SessionCatalog.Record?
@@ -41,7 +85,13 @@ public final class TerminalWorkspace: ObservableObject {
     public init() {
         focusObserver = NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)
             .merge(with: NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification))
-            .sink { [weak self] _ in
+            .sink { [weak self] notification in
+                if let controller = self?.activeController, controller.isViewLoaded,
+                   let window = notification.object as? NSWindow, controller.view.window === window {
+                    if notification.name == NSWindow.didBecomeKeyNotification {
+                        controller.windowDidBecomeActive()
+                    }
+                }
                 self?.standaloneFocused = (NSApp.keyWindow?.contentViewController as? TerminalViewController)?.standalone == true
             }
     }
@@ -202,6 +252,74 @@ public final class TerminalWorkspace: ObservableObject {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    public func commandHistory(project: String, directory: URL, hosts: [TerminalHost], host: TerminalHost? = nil) -> [ProjectTerminalCommand] {
+        let controller = controller(project: project, directory: directory, hosts: hosts, host: host, activates: false)
+        return controller.paletteHistory.flatMap { record in
+            var seen = Set<String>()
+            return (record.commandHistory ?? []).enumerated().reversed().compactMap { index, command -> ProjectTerminalCommand? in
+                guard !command.isEmpty, seen.insert(command).inserted else { return nil }
+                return ProjectTerminalCommand(project: project, directory: directory, hostID: host?.id,
+                    command: command, terminalLabel: "\(record.resolvedRef.hostName ?? "This Mac") · \(record.title)",
+                    sessionRef: record.resolvedRef,
+                    lastRunAt: record.commandRunDates?[command] ?? (index == (record.commandHistory?.count ?? 0) - 1 ? record.lastCommandAt : nil),
+                    historyIndex: index)
+            }
+        }
+    }
+
+    public func prepareCommand(_ command: ProjectTerminalCommand, hosts: [TerminalHost]) async -> Bool {
+        let host = command.hostID.flatMap { id in hosts.first { $0.id == id } }
+        guard command.hostID == nil || host != nil else { return false }
+        let controller = controller(project: command.project, directory: command.directory, hosts: hosts, host: host, activates: false)
+        _ = controller.view
+        // A restored session must finish reconnecting/replaying before deciding whether it is idle.
+        let deadline = Date().addingTimeInterval(5)
+        while controller.paletteCommandIsConnecting(command.sessionRef), Date() < deadline {
+            do { try await Task.sleep(for: .milliseconds(20)) } catch { return false }
+        }
+        guard !Task.isCancelled else { return false }
+        return controller.prefillPaletteCommand(command.command, sessionRef: command.sessionRef)
+    }
+
+    public func insertReference(_ reference: String, project: String, directory: URL, hosts: [TerminalHost], host: TerminalHost? = nil) -> Bool {
+        let controller = controller(project: project, directory: directory, hosts: hosts, host: host, activates: false)
+        _ = controller.view
+        return controller.insertReference(reference)
+    }
+
+    public func focusPreparedCommand(_ command: ProjectTerminalCommand) {
+        let path = (command.hostID ?? "local") + ":" + command.directory.standardizedFileURL.path
+        controllers[path]?.windowDidAttach()
+    }
+
+    public func view(project: String, directory: URL, hosts: [TerminalHost], host: TerminalHost? = nil) -> some View {
+        GeometryReader { geometry in
+            EmbeddedTerminal(workspace: self, project: project, directory: directory, hosts: hosts, host: host,
+                             toolbarInset: geometry.safeAreaInsets.top)
+                .background(.background)
+                .ignoresSafeArea(.container, edges: .top)
+        }
+        .id((host?.id ?? "local") + directory.path)
+    }
+
+    fileprivate func controller(project: String, directory: URL, hosts: [TerminalHost], host: TerminalHost?, activates: Bool = true) -> TerminalViewController {
+        PtySession.configureSSHHosts(hosts)
+        let path = (host?.id ?? "local") + ":" + directory.standardizedFileURL.path
+        if let controller = controllers[path] {
+            if activates { activeController = controller }
+            return controller
+        }
+        let key = SHA256.hash(data: Data(path.utf8)).map { String(format: "%02x", $0) }.joined()
+        let controller = TerminalViewController(windowID: key, restoresPersistedWindow: false,
+                                                initialDirectory: directory, initialHostID: host?.id, sessionHosts: hosts)
+        controllerProjects[path] = project
+        controller.onActivityChange = { [weak self] in self?.refreshProjectActivity(project) }
+        controller.onOutputActivity = { [weak self] in self?.recordProjectOutput(project) }
+        controllers[path] = controller
+        if activates { activeController = controller }
+        return controller
+    }
+
     static func findTarget(startingAt responder: NSResponder?) -> TerminalViewController? {
         var current = responder
         while let candidate = current, !(candidate is NSWindow) {
@@ -218,7 +336,7 @@ public final class TerminalWorkspace: ObservableObject {
     }
 
     fileprivate func perform(_ action: Selector) {
-        guard let controller = (NSApp.keyWindow?.contentViewController as? TerminalViewController) else { return }
+        guard let controller = (NSApp.keyWindow?.contentViewController as? TerminalViewController) ?? activeController else { return }
         NSApp.sendAction(action, to: controller, from: nil)
     }
 }
@@ -328,17 +446,53 @@ private final class TerminalTabMaterialView: NSVisualEffectView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
+private struct EmbeddedTerminal: NSViewControllerRepresentable {
+    let workspace: TerminalWorkspace
+    let project: String
+    let directory: URL
+    let hosts: [TerminalHost]
+    let host: TerminalHost?
+    let toolbarInset: CGFloat
+
+    func makeNSViewController(context: Context) -> NSViewController {
+        let controller = workspace.controller(project: project, directory: directory, hosts: hosts, host: host)
+        controller.toolbarInset = toolbarInset
+        return controller
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsViewController: NSViewController, context: Context) -> CGSize? {
+        // The transcript scrolls inside the pane. Its intrinsic size does not determine the pane size.
+        guard let width = proposal.width, width.isFinite,
+              let height = proposal.height, height.isFinite else { return nil }
+        return CGSize(width: width, height: height)
+    }
+
+    func updateNSViewController(_ controller: NSViewController, context: Context) {
+        PtySession.configureSSHHosts(hosts)
+        (controller as? TerminalViewController)?.toolbarInset = toolbarInset
+    }
+}
+
 public struct TerminalCommands: Commands {
     @ObservedObject private var workspace: TerminalWorkspace
     let enabled: Bool
+    let hosts: [TerminalHost]
+    let nextProjectTerminal: (() -> Void)?
     let newWindow: () -> Void
+    let newSSHWindow: (TerminalHost) -> Void
     let managesTabs: Bool
 
-    public init(workspace: TerminalWorkspace, enabled: Bool, managesTabs: Bool, newWindow: @escaping () -> Void) {
+    public init(workspace: TerminalWorkspace, enabled: Bool, hosts: [TerminalHost] = [],
+                managesTabs: Bool = false, newWindow: @escaping () -> Void,
+                newSSHWindow: @escaping (TerminalHost) -> Void = { _ in },
+                nextProjectTerminal: (() -> Void)? = nil) {
         self.workspace = workspace
         self.enabled = enabled
+        self.hosts = hosts
         self.managesTabs = managesTabs
         self.newWindow = newWindow
+        self.newSSHWindow = newSSHWindow
+        self.nextProjectTerminal = nextProjectTerminal
     }
 
     private func performFind(_ action: Selector, fallback: NSTextFinder.Action) {
@@ -355,6 +509,11 @@ public struct TerminalCommands: Commands {
         CommandGroup(after: .newItem) {
             if managesTabs {
                 Button("New Terminal Window", action: newWindow).keyboardShortcut("n")
+                if !hosts.isEmpty { Menu("New Terminal Session") {
+                    ForEach(hosts, id: \.id) { host in
+                        Button(host.name) { newSSHWindow(host) }
+                    }
+                } }
                 Button("New Tab") { workspace.newTab() }
                     .keyboardShortcut("t").disabled(!workspace.standaloneFocused)
                 Button("Reopen Closed Tab") { workspace.reopenClosedTab() }
@@ -368,6 +527,13 @@ public struct TerminalCommands: Commands {
                     .keyboardShortcut("]", modifiers: [.command, .shift]).disabled(!workspace.standaloneFocused)
                 Button("Move Tab to New Window") { workspace.focusedWindow?.moveTabToNewWindow(nil) }
                     .disabled(!workspace.standaloneFocused)
+            }
+        }
+        CommandGroup(after: .toolbar) {
+            if let nextProjectTerminal {
+                Button("Next Project Terminal", action: nextProjectTerminal)
+                    .keyboardShortcut("t", modifiers: [.command, .option, .shift])
+
             }
         }
         CommandGroup(after: .pasteboard) {

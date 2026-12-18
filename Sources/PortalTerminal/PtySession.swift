@@ -37,7 +37,7 @@ final class PtySession {
     init(sessionRef: SessionRef, streamHelper: URL? = nil) {
         _ = Self.ignoreSIGPIPEOnce
         self.sessionRef = sessionRef
-        self.helper = streamHelper ?? (Bundle.main.bundleIdentifier == "dev.mxcl.portal.terminal"
+        self.helper = streamHelper ?? (["dev.mxcl.portal.terminal", "dev.mxcl.stargate"].contains(Bundle.main.bundleIdentifier ?? "")
             ? Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/portal-rex-stream") : nil)
     }
 

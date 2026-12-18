@@ -3229,6 +3229,7 @@ private final class TerminalTab: NSObject {
     let completionPendingLine = NSView()
     let ptyPassthroughView = PtyPassthroughView(frame: .zero)
     var title: String
+    var hasUnviewedCompletion = false
 
     var documentMinimumHeightConstraint: NSLayoutConstraint!
     var sessionPickerHeightConstraint: NSLayoutConstraint?
@@ -4300,14 +4301,100 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
         stopAllSessions()
     }
 
+    var paletteHistory: [SessionCatalog.Record] {
+        isViewLoaded ? tabs.filter { !$0.hasExited }.map { storedTab(from: $0) }
+            : sessionCatalog.visibleRecords()
+    }
+
+    func paletteCommandIsConnecting(_ sessionRef: SessionRef) -> Bool {
+        guard let tab = tabs.first(where: { $0.sessionRef == sessionRef }), !tab.hasExited else { return false }
+        return tab.isReplayingHistory || (!tab.isShellReady && !isCommandRunning(in: tab))
+    }
+
+    @discardableResult
+    func prefillPaletteCommand(_ command: String, sessionRef: SessionRef) -> Bool {
+        guard let tab = tabs.first(where: { $0.sessionRef == sessionRef }),
+              tab.isShellReady, !tab.hasExited, !tab.isReplayingHistory,
+              !tab.isTerminalControlActive, !isCommandRunning(in: tab) else { return false }
+        dismissCompletion()
+        hideSessionPicker(for: tab)
+        exitFindMode(in: tab)
+        activateTab(tab.id)
+        tab.commandLifecycle.apply(.resetHistorySelection)
+        setInput(command, in: tab)
+        focusInput(for: tab)
+        return true
+    }
+
+    @discardableResult
+    func insertReference(_ reference: String) -> Bool {
+        guard let tab = activeTab, tab.isShellReady, !tab.hasExited, !tab.isReplayingHistory,
+              !tab.isTerminalControlActive, !isCommandRunning(in: tab) else { return false }
+        dismissCompletion()
+        hideSessionPicker(for: tab)
+        exitFindMode(in: tab)
+        tab.commandLifecycle.apply(.resetHistorySelection)
+        tab.inputView.insertText(reference, replacementRange: tab.inputView.selectedRange())
+        tab.inputView.normalizePlainTextStorage()
+        focusInput(for: tab)
+        return true
+    }
+
+    static func referenceInsertionSelfTest() -> Bool {
+        let controller = TerminalViewController(restoresPersistedWindow: false)
+        controller.loadView()
+        let tab = TerminalTab(title: "test", delegate: controller)
+        controller.tabs = [tab]
+        controller.activeTabID = tab.id
+        guard !controller.insertReference("main") else { return false }
+        tab.commandLifecycle.apply(.shellReady(cwd: "/tmp"))
+        tab.inputView.string = "git diff old -- file"
+        tab.inputView.setSelectedRange(NSRange(location: 9, length: 3))
+        guard controller.insertReference("main"), tab.inputView.string == "git diff main -- file",
+              tab.inputView.selectedRange().location == 13, tab.commandCount == 0 else { return false }
+        tab.commandLifecycle.apply(.submit(command: "sleep 10", cwd: "/tmp", at: Date()))
+        guard !controller.insertReference("abc123"), tab.inputView.string == "git diff main -- file" else { return false }
+        tab.commandLifecycle.apply(.commandFinished(status: 0, isReplay: false, at: Date()))
+        tab.commandLifecycle.apply(.beginHistoryReplay)
+        guard !controller.insertReference("main") else { return false }
+        tab.commandLifecycle.apply(.finishHistoryReplay)
+        tab.commandLifecycle.apply(.shellExited(status: 0, at: Date()))
+        return !controller.insertReference("main")
+    }
+
+    var onActivityChange: (() -> Void)?
+    var onOutputActivity: (() -> Void)?
+
+    var projectTerminalState: TerminalWorkspace.TerminalState? {
+        let liveTabs = tabs.filter { !$0.hasExited }
+        guard !liveTabs.isEmpty else { return nil }
+        return liveTabs.contains(where: { isCommandRunning(in: $0) }) ? .active : .waiting
+    }
+    private var isTerminalVisible = false
+
+    var projectActivity: TerminalWorkspace.Activity? {
+        if tabs.contains(where: { isCommandRunning(in: $0) }) { return .running }
+        return tabs.contains(where: { $0.hasUnviewedCompletion }) ? .unviewed : nil
+    }
+
+    private func markActiveTerminalViewed() {
+        if isTerminalVisible && view.window?.isKeyWindow == true {
+            activeTab?.hasUnviewedCompletion = false
+        }
+        onActivityChange?()
+    }
+
     override func viewDidAppear() {
         super.viewDidAppear()
+        isTerminalVisible = true
+        markActiveTerminalViewed()
         if tabs.isEmpty { createTab() }
         windowDidAttach()
     }
 
     override func viewDidDisappear() {
         super.viewDidDisappear()
+        isTerminalVisible = false
         discardUntouchedSessions()
     }
 
@@ -4574,6 +4661,72 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
         return statuses
     }
 
+    static func paletteCommandPrefillSelfTest() -> Bool {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let catalog = SessionCatalog(url: directory.appendingPathComponent("sessions.json"), windowID: "test")
+        let saved = SessionCatalog.Record(sessionRef: .local("saved"), sessionID: "saved", title: "deploy",
+            cwd: "/tmp", commandCount: 1, commandHistory: ["./scripts/deploy"])
+        do { try catalog.persist(visibleTabs: [saved], activeSessionRef: saved.resolvedRef) }
+        catch { return false }
+        let controller = TerminalViewController(sessionCatalog: catalog)
+        guard controller.paletteHistory.first?.commandHistory == ["./scripts/deploy"],
+              !controller.isViewLoaded else { return false }
+        controller.loadView()
+        let first = TerminalTab(title: "first", delegate: controller)
+        let target = TerminalTab(title: "target", delegate: controller, commandHistory: ["./scripts/deploy here"])
+        controller.tabs = [first, target]
+        controller.activeTabID = first.id
+        target.commandLifecycle.apply(.shellReady(cwd: "/tmp"))
+        let command = "./scripts/deploy here\necho done"
+        guard controller.prefillPaletteCommand(command, sessionRef: target.sessionRef),
+              controller.activeTabID == target.id, target.inputView.string == command,
+              target.commandCount == 0, target.blocks.isEmpty else { return false }
+        target.commandLifecycle.apply(.submit(command: "sleep 10", cwd: "/tmp", at: Date()))
+        controller.activeTabID = first.id
+        guard !controller.prefillPaletteCommand("must not run", sessionRef: target.sessionRef),
+              controller.activeTabID == first.id, target.inputView.string == command,
+              target.commandCount == 1 else { return false }
+        target.commandLifecycle.apply(.commandFinished(status: 0, isReplay: false, at: Date()))
+        target.commandLifecycle.apply(.beginHistoryReplay)
+        guard !controller.prefillPaletteCommand("must not run", sessionRef: target.sessionRef) else { return false }
+        target.commandLifecycle.apply(.finishHistoryReplay)
+        target.commandLifecycle.apply(.shellExited(status: 0, at: Date()))
+        return !controller.prefillPaletteCommand("must not run", sessionRef: target.sessionRef)
+            && !controller.prefillPaletteCommand("must not run", sessionRef: .local("missing"))
+    }
+
+    static func projectActivitySelfTest() -> Bool {
+        let controller = TerminalViewController(restoresPersistedWindow: false)
+        controller.loadView()
+        let finished = TerminalTab(title: "finished", delegate: controller)
+        let running = TerminalTab(title: "running", delegate: controller)
+        controller.tabs = [finished, running]
+        guard controller.projectActivity == nil, controller.projectTerminalState == .waiting else { return false }
+        finished.hasUnviewedCompletion = true
+        guard controller.projectActivity == .unviewed else { return false }
+        running.commandLifecycle.apply(.submit(command: "sleep 1", cwd: "/tmp", at: Date()))
+        guard controller.projectActivity == .running, controller.projectTerminalState == .active else { return false }
+        running.commandLifecycle.apply(.commandFinished(status: 0, isReplay: false, at: Date()))
+        guard controller.projectActivity == .unviewed else { return false }
+        controller.activeTabID = finished.id
+        controller.markActiveTerminalViewed()
+        guard controller.projectActivity == .unviewed else { return false }
+        final class ViewedWindow: NSWindow { override var isKeyWindow: Bool { true } }
+        let window = ViewedWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSView()
+        window.contentView?.addSubview(controller.view)
+        defer { window.close() }
+        controller.isTerminalVisible = true
+        controller.markActiveTerminalViewed()
+        guard controller.projectActivity == nil, controller.projectTerminalState == .waiting else { return false }
+        finished.commandLifecycle.apply(.shellExited(status: 0, at: Date()))
+        running.commandLifecycle.apply(.shellExited(status: 0, at: Date()))
+        return controller.projectTerminalState == nil
+    }
+
     static func untouchedSessionCleanupSelfTest() -> Bool {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -4622,6 +4775,7 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
 
     func windowDidBecomeActive() {
         if standalone, let tab = activeTab { view.window?.title = tab.title }
+        markActiveTerminalViewed()
         if isViewLoaded && tabs.isEmpty { createTab() }
         restoreCommandFocusIfNeeded()
         refreshVisibleCommandBarGitStatus()
@@ -5401,6 +5555,7 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
         let wasActive = activeTabID == tab.id
         tab.rootView.removeFromSuperview()
         tabs.remove(at: index)
+        onActivityChange?()
 
         guard !tabs.isEmpty else {
             activeTabID = nil
@@ -6047,6 +6202,7 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
         tab.sessionRef = candidate.sessionRef
         tab.session = PtySession(sessionRef: candidate.sessionRef)
         tab.title = candidate.title
+        tab.hasUnviewedCompletion = false
         tab.createdAt = candidate.createdAt ?? Date()
         tab.commandLifecycle.apply(.replaceSession(
             cwd: candidate.cwd,
@@ -6294,6 +6450,7 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
 
     private func activateTab(_ id: UUID, persists: Bool = true) {
         activeTabID = id
+        markActiveTerminalViewed()
         discardUntouchedSessions(except: id)
         for tab in tabs {
             tab.rootView.isHidden = tab.id != id
@@ -6334,8 +6491,10 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
                 self.setCommandBarStatusText("Disconnected — reconnecting…", in: tab)
             }
         }
-        tab.session.onOutput = { [weak outputProcessor = tab.outputProcessor] text in
+        tab.session.onOutput = { [weak self, weak outputProcessor = tab.outputProcessor] text in
             outputProcessor?.enqueueShellOutput(text)
+            guard !text.isEmpty else { return }
+            DispatchQueue.main.async { [weak self] in self?.onOutputActivity?() }
         }
         tab.session.onHistoryOutput = { [weak self, weak tab] text in
             DispatchQueue.main.async { [weak self, weak tab] in
@@ -6355,6 +6514,9 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
             guard !tab.hasExited else { return }
             tab.interruptedBlockID = nil
             let exitChange = tab.commandLifecycle.apply(.shellExited(status: status, at: Date()))
+            if !exitChange.finishedBlockIDs.isEmpty && !tab.isReplayingHistory {
+                tab.hasUnviewedCompletion = !(self.isTerminalVisible && self.activeTabID == tab.id && self.view.window?.isKeyWindow == true)
+            }
             tab.hostHistoryOptOutBlockIDs.subtract(exitChange.finishedBlockIDs)
             tab.inputView.isEditable = false
             tab.inputView.isSelectable = false
@@ -7179,6 +7341,9 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
                     recordSuccessfulCommand(block.command, cwd: block.cwd, in: tab)
                 }
             }
+            if !isReplay && !change.finishedBlockIDs.isEmpty {
+                tab.hasUnviewedCompletion = !(isTerminalVisible && activeTabID == tab.id && view.window?.isKeyWindow == true)
+            }
             stopRunningElapsedUpdates(for: tab)
             setTerminalControl(false, in: tab)
             updateCommandBarDirectoryStatus(for: tab, forceRefresh: true)
@@ -7738,6 +7903,7 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
     }
 
     private func updateCommandBarVisibility(for tab: TerminalTab) {
+        onActivityChange?()
         let shouldShowCommandBar = !shouldSendInputToPty(in: tab)
         tab.ptyPassthroughView.isHidden = shouldShowCommandBar
         guard tab.commandBarView.isHidden == shouldShowCommandBar else { return }

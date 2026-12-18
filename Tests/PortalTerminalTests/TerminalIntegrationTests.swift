@@ -211,7 +211,7 @@ struct TerminalIntegrationTests {
 
     @Test func configuredDestinationsAppearBeforeRemoteInventory() {
         let hosts = ["pangolin", "atlas"].map {
-            TerminalHost(id: $0, name: $0, peer: $0, helperPath: "/helper", directory: "/projects")
+            TerminalHost(id: $0, name: $0, peer: $0, directory: "/projects")
         }
         let snapshot = SessionPickerSnapshot(sections: []).offeringNewSessions(on: hosts)
         #expect(snapshot.sections.map(\.location) == [.sshHost("atlas"), .sshHost("pangolin"), .local])
@@ -221,7 +221,7 @@ struct TerminalIntegrationTests {
 
     @Test @MainActor func hostLoadingCompletesIndependentlyWithoutReordering() async throws {
         let hosts = ["zebra", "alpha"].map {
-            TerminalHost(id: $0, name: $0, peer: $0, helperPath: "/helper", directory: "/tmp")
+            TerminalHost(id: $0, name: $0, peer: $0, directory: "/tmp")
         }
         let picker = SessionPickerModel()
         defer { picker.invalidate() }

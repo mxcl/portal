@@ -85,8 +85,9 @@ final class RexClient {
     private let output = Pipe()
     private var buffer = Data()
 
+    static let executable = "/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"
+
     private static func command(_ arguments: [String]) throws -> Process {
-        let executable = "/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"
         guard FileManager.default.isExecutableFile(atPath: executable) else {
             throw RexError("Install Rex.app in Applications to open a terminal.")
         }

@@ -6,10 +6,26 @@ import PortalTerminal
 @main
 struct PortalTerminalApp: App {
     @NSApplicationDelegateAdaptor(TerminalDelegate.self) private var delegate
+    @AppStorage("allowCompletionScripts") private var allowScripts = false
     var body: some Scene {
-        Settings { Text("Rex Portal uses local terminal sessions.").padding() }
+        Settings {
+            Form {
+                Section("Completions") {
+                    Toggle("Allow Fig completion scripts", isOn: $allowScripts)
+                    Text("Scripts can run commands in your working directory while you type. Enable only for trusted projects.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                Section("Local history") {
+                    Text("Portal saves commands and terminal output on this Mac. Use the Edit menu to erase session history or clear shared command suggestions.")
+                    Button("Show History Folder") {
+                        NSWorkspace.shared.open(FileManager.default.homeDirectoryForCurrentUser
+                            .appendingPathComponent("Library/Application Support/RexPortal"))
+                    }
+                }
+            }.formStyle(.grouped).frame(width: 450, height: 310)
+        }
         .commands {
-            TerminalCommands(workspace: delegate.workspace, enabled: true,
+            TerminalCommands(workspace: delegate.workspace, enabled: delegate.ready,
                 managesTabs: true, newWindow: { delegate.newWindow() })
         }
     }
@@ -20,8 +36,34 @@ final class TerminalDelegate: NSObject, NSApplicationDelegate, ObservableObject 
     let workspace = TerminalWorkspace()
     private var openedWindow = false
 
+    @Published private(set) var ready = Bundle.main.bundleIdentifier != "dev.mxcl.rex-portal.terminal"
+    private var pendingFolders: [URL] = []
+
     func applicationDidFinishLaunching(_ notification: Notification) {
-        DispatchQueue.main.async { if !self.openedWindow { self.newWindow(restoringWindows: true) } }
+        Task {
+            while !ready {
+                do {
+                    try await Task.detached { try RexStartup.check() }.value
+                    ready = true
+                } catch {
+                    let alert = NSAlert()
+                    alert.messageText = "Rex Portal couldn’t connect to Rex"
+                    alert.informativeText = error.localizedDescription + "\n\nYour saved windows will be preserved."
+                    alert.addButton(withTitle: "Retry")
+                    alert.addButton(withTitle: "Rex Website")
+                    alert.addButton(withTitle: "Quit")
+                    switch alert.runModal() {
+                    case .alertFirstButtonReturn: continue
+                    case .alertSecondButtonReturn:
+                        NSWorkspace.shared.open(URL(string: "https://www.superlogical.com/rex")!)
+                    default: NSApp.terminate(nil); return
+                    }
+                }
+            }
+            for directory in pendingFolders { newWindow(directory: directory, skipsSessionPicker: true) }
+            pendingFolders.removeAll()
+            if !openedWindow { newWindow(restoringWindows: true) }
+        }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
@@ -31,24 +73,28 @@ final class TerminalDelegate: NSObject, NSApplicationDelegate, ObservableObject 
         return false
     }
 
-    func newWindow(directory: URL = FileManager.default.homeDirectoryForCurrentUser, command: String? = nil, restoringWindows: Bool = false, skipsSessionPicker: Bool = false) {
+    func newWindow(directory: URL = FileManager.default.homeDirectoryForCurrentUser, restoringWindows: Bool = false, skipsSessionPicker: Bool = false) {
+        guard ready else { return }
         openedWindow = true
         if restoringWindows, workspace.restoreWindows(hosts: []) { return }
-        workspace.newWindow(directory: directory, command: command, hosts: [], skipsSessionPicker: skipsSessionPicker)
+        workspace.newWindow(directory: directory, hosts: [], skipsSessionPicker: skipsSessionPicker)
+    }
+
+    static func acceptsFolder(_ url: URL) -> Bool {
+        guard url.isFileURL else { return false }
+        var directory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: url.path, isDirectory: &directory) && directory.boolValue
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        for url in urls {
-            guard url.isFileURL else { continue }
-            var directory: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &directory) else { continue }
-            let command = directory.boolValue ? nil : "'" + url.path.replacingOccurrences(of: "'", with: "'\\''") + "'"
-            newWindow(directory: directory.boolValue ? url : url.deletingLastPathComponent(), command: command, skipsSessionPicker: true)
+        for url in urls where Self.acceptsFolder(url) {
+            if ready { newWindow(directory: url, skipsSessionPicker: true) }
+            else { pendingFolders.append(url) }
         }
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        workspace.saveWindows()
+        if ready && openedWindow { workspace.saveWindows() }
         return .terminateNow
     }
 

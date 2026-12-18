@@ -1255,6 +1255,7 @@ final class PortalCompletionEngine: @unchecked Sendable {
             )
         })
 
+        guard UserDefaults.standard.bool(forKey: "allowCompletionScripts") else { return suggestions }
         if let script = generator.script {
             suggestions.append(contentsOf: runScriptGenerator(
                 script,
@@ -1334,7 +1335,7 @@ final class PortalCompletionEngine: @unchecked Sendable {
             let args = FigReader.stringArray(argsValue)
             guard let command,
                   let output = ShellCommandRunner.runShell(
-                    commandLine: "noglob " + ([command] + args).joined(separator: " "),
+                    commandLine: ShellCommandRunner.quotedCommand([command] + args),
                     cwd: cwd,
                     environment: request.environment,
                     timeout: commandTimeout,
@@ -2110,7 +2111,8 @@ private final class FigSpecLoader {
     private var cache: [String: LoadedFigSpec] = [:]
 
     init() {
-        if let override = ProcessInfo.processInfo.environment["REX_PORTAL_COMPLETIONS_DIR"], !override.isEmpty {
+        if Bundle.main.bundleIdentifier != "dev.mxcl.rex-portal.terminal",
+           let override = ProcessInfo.processInfo.environment["REX_PORTAL_COMPLETIONS_DIR"], !override.isEmpty {
             specsRoot = URL(fileURLWithPath: override, isDirectory: true)
         } else {
             specsRoot = Bundle.main.resourceURL?
@@ -2347,15 +2349,15 @@ private struct FigGenerator {
         }
         if scriptValue.isArray {
             let parts = FigReader.stringArray(scriptValue)
-            guard let command = parts.first else { return nil }
-            return FigScript(commandLine: "noglob " + ([command] + Array(parts.dropFirst())).joined(separator: " "), cwd: nil)
+            guard !parts.isEmpty else { return nil }
+            return FigScript(commandLine: ShellCommandRunner.quotedCommand(parts), cwd: nil)
         }
         if scriptValue.isObject {
             let command = FigReader.string(scriptValue.forProperty("command"))
             let args = FigReader.stringArray(scriptValue.forProperty("args"))
             let cwd = FigReader.string(scriptValue.forProperty("cwd"))
             if let command {
-                return FigScript(commandLine: "noglob " + ([command] + args).joined(separator: " "), cwd: cwd)
+                return FigScript(commandLine: ShellCommandRunner.quotedCommand([command] + args), cwd: cwd)
             }
         }
         return nil
@@ -2437,7 +2439,7 @@ private enum FigReader {
     }
 }
 
-private enum ShellCommandRunner {
+enum ShellCommandRunner {
     struct Output {
         let stdout: String
         let stderr: String
@@ -2556,6 +2558,10 @@ private enum ShellCommandRunner {
             return ""
         }
         return "PATH=\(shellSingleQuote(path)); export PATH; "
+    }
+
+    static func quotedCommand(_ tokens: [String]) -> String {
+        tokens.map(shellSingleQuote).joined(separator: " ")
     }
 
     private static func shellSingleQuote(_ value: String) -> String {

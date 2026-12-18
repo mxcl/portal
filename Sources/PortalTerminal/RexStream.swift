@@ -14,15 +14,44 @@ struct RexServer: Decodable {
             commit == "fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0"
     }
 
+    func validate() throws {
+        guard supported else {
+            throw RexError("Found Rex \(rex_version), API \(api_revision), build \(commit.prefix(8)). This beta requires Rex 1.0.1, API 31, build fd6318a2. Use Rex.app until a compatible Portal update is available.")
+        }
+    }
+
     static func socket() throws -> String {
         let server = try JSONDecoder().decode(Self.self, from: RexClient.run(["api", "call", "server.version"]))
-        guard server.supported else { throw RexError("Unsupported Rex build. Open the session in Rex.app.") }
+        try server.validate()
         struct Identity: Decodable { let endpoint: URL }
         let url = try JSONDecoder().decode(Identity.self, from: RexClient.run(["whoami", "--json"])).endpoint
         guard url.scheme == "unix", url.host?.isEmpty != false, url.path.hasPrefix("/") else {
             throw RexError("Expected local Rex socket")
         }
         return url.path
+    }
+}
+
+public enum RexStartup {
+    /// Check before restoring windows or creating a new shell.
+    public static func check() throws {
+        try verifyCLI(at: RexClient.executable)
+        _ = try RexServer.socket()
+    }
+
+    static func verifyCLI(at path: String) throws {
+        guard FileManager.default.isExecutableFile(atPath: path) else {
+            throw RexError("Install Rex 1.0.1 in /Applications, open it once, then retry. Rex Portal requires the local Rex server.")
+        }
+        let verifier = Process()
+        verifier.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+        verifier.arguments = ["--verify", #"-R=anchor apple generic and identifier "com.superlogical.rex.server" and certificate leaf[subject.OU] = "AG92C3PT77""#, path]
+        verifier.standardError = FileHandle.nullDevice
+        try verifier.run()
+        verifier.waitUntilExit()
+        guard verifier.terminationStatus == 0 else {
+            throw RexError("Could not verify the Rex server signature. Reinstall Rex from Superlogical and retry.")
+        }
     }
 }
 

@@ -40,6 +40,7 @@ for item in Portal-LICENSE Portal-Terminal-LICENSE Rust-Licenses.txt completions
   RexPortal_PortalTerminal.bundle/Contents/Resources/completions/command-descriptions.json; do
   test -s "$app/Contents/Resources/$item"
 done
+"$app/Contents/MacOS/PortalTerminalApp" --check
 cargo test --manifest-path TerminalHelpers/Cargo.toml --locked
 REX_PORTAL_INTEGRATION=1 REX_PORTAL_TEST_APP="$app" swift test
 uv run scripts/probe-rex-stream.py

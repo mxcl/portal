@@ -7,6 +7,21 @@ import PortalTerminal
 struct PortalTerminalApp: App {
     @NSApplicationDelegateAdaptor(TerminalDelegate.self) private var delegate
     @AppStorage("allowCompletionScripts") private var allowScripts = false
+    init() {
+        // Support diagnostics on an unpacked build without opening a shell,
+        // restoring windows, or dumping transcript data.
+        if CommandLine.arguments.dropFirst().first == "--check" {
+            do {
+                try RexStartup.check()
+                print("Rex Portal \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?") • compatible local Rex server")
+                exit(EXIT_SUCCESS)
+            } catch {
+                FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
+                exit(EXIT_FAILURE)
+            }
+        }
+    }
+
     var body: some Scene {
         Settings {
             Form {

@@ -1,17 +1,29 @@
-# Rex Portal
+# Rex Portal 0.1.0 beta
 
 A macOS terminal with Portal’s command blocks, completions and history. Rex Server
 owns each local shell. Each new tab creates a Rex session and records the exact
 session and block IDs under `~/Library/Application Support/RexPortal/Rex`.
 Closing a used tab detaches it. **Exit Terminal Session** closes its Rex pane.
 
-## Run
+## Requirements
 
-Install Rex in `/Applications/Rex.app`. This build was tested with Rex 1.0.1
-on macOS with Xcode and Rust. The deployment target is macOS 26.
+- Apple silicon Mac running macOS 26 or later for the arm64 build.
+- [Rex](https://www.superlogical.com/rex) installed separately at
+  `/Applications/Rex.app`. Open Rex once. The beta checks the local server
+  signature and requires Rex 1.0.1, API 31, commit `fd6318a2`. An update can
+  prevent Portal from connecting until the new build has been tested.
+- Use the default zsh shell. The beta is for local sessions. Keep a regular Rex
+  shell available for recovery.
+
+See the [beta notes](BETA.md) for history controls, known limits and diagnostics.
+
+## Build from source
+
+Install Xcode with the macOS 26 SDK or newer, Rust with Cargo supporting edition
+2024, and Python 3. Use an ad hoc signature for a local development build.
 
 ```sh
-./scripts/build.sh
+PORTAL_SIGNING_IDENTITY=- ./scripts/build.sh
 open ".build/Rex Portal.app"
 ```
 
@@ -62,7 +74,7 @@ work.
 ```sh
 swift test
 cargo test --locked --manifest-path TerminalHelpers/Cargo.toml
-REX_PORTAL_INTEGRATION=1 swift test --filter Rex
+REX_PORTAL_INTEGRATION=1 swift test --filter 'Rex|BetaTests'
 ```
 
 Run the build first. Integration tests use disposable Rex sessions. They verify
@@ -111,3 +123,12 @@ Portal must retain those fields independently to reconstruct command blocks.
 Protocol references for comparison include [RexPocket's terminal stream](https://github.com/leizhiyuan/rexpocket/blob/master/core/src/main/kotlin/me/leaver/rexpocket/core/TerminalStream.kt)
 and [herdr-mcp's server identity checks](https://github.com/whshang/herdr-mcp/blob/main/crates/herdr-mcp/src/rex_terminal.rs).
 The probe was implemented independently.
+
+
+## Distribution
+
+The [local packaging instructions](RELEASE.md) produce a signed candidate and
+matching source. The repository includes [AGPLv3](LICENSE) and the imported
+terminal's [Apache 2.0 license](TerminalHelpers/LICENSE). See
+[provenance](Sources/PortalTerminal/PROVENANCE.md) for the original revision.
+Rex is distributed separately by Superlogical.

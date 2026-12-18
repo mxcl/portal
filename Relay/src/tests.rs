@@ -743,6 +743,10 @@ async fn live_websocket_auth_delivery_reconnect_and_revocation() {
         .execute(&db)
         .await
         .unwrap();
+    sqlx::raw_sql(include_str!("../migration-3.sql"))
+        .execute(&db)
+        .await
+        .unwrap();
     let device = Uuid::new_v4();
     let other = Uuid::new_v4();
     for id in [device, other] {
@@ -778,11 +782,70 @@ async fn live_websocket_auth_delivery_reconnect_and_revocation() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let app = Router::new()
+        .route("/agent", post(agent::exchange))
         .route("/events", get(events))
         .route("/webhook", post(webhook))
         .route("/disconnect", post(disconnect))
         .with_state(state.clone());
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    sqlx::query("UPDATE devices SET user_id=11,inbox_credentials=x'01' WHERE id=?")
+        .bind(device)
+        .execute(&db)
+        .await
+        .unwrap();
+    let exchange = |input: Value| {
+        state
+            .http
+            .post(format!("http://{address}/agent"))
+            .header("Portal-Protocol", "1")
+            .bearer_auth(device)
+            .json(&input)
+            .send()
+    };
+    let registration = json!({"machine":"Mac","available":["owner/repo"],"repository":"owner/repo","enabled":true});
+    let response = exchange(registration.clone())
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(response["enabled"], json!(["owner/repo"]));
+    let mut tx = db.begin().await.unwrap();
+    agent::enqueue(
+        &mut tx,
+        1,
+        "issues",
+        &json!({"action":"opened","issue":{"number":22}}),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let response = exchange(registration)
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(response["claim"]["number"], 22);
+    let confirm = json!({"machine":"Mac","available":[],"repository":"owner/repo","confirm":22});
+    exchange(confirm.clone())
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    exchange(json!({"machine":"Mac","available":[],"repository":"owner/repo","enabled":false}))
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert_eq!(
+        exchange(confirm).await.unwrap().status(),
+        StatusCode::BAD_REQUEST
+    );
     let request = |id: Uuid, version: &str| {
         let mut r = format!("ws://{address}/events")
             .into_client_request()

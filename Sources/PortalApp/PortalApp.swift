@@ -450,10 +450,10 @@ final class AppModel: ObservableObject {
     }
 
     var showsProjectTerminal: Bool {
-        !showsCommitDiff && projectTerminalSources.contains(selectedProjectHostSource)
+        selectedTab != .agent && !showsCommitDiff && projectTerminalSources.contains(selectedProjectHostSource)
     }
 
-    var showsCommitDiff: Bool { selectedCommitID != nil && selectedStaging == nil }
+    var showsCommitDiff: Bool { selectedTab != .agent && selectedCommitID != nil && selectedStaging == nil }
 
     var selectedProjectHostSource: ProjectSource {
         if let source = terminalSource,
@@ -514,7 +514,9 @@ final class AppModel: ObservableObject {
     }
 
     var availableTabs: [ProjectTab] {
-        !projectTerminalSources.isEmpty ? [.info, .diff, .terminal] : [.info, .diff]
+        var tabs: [ProjectTab] = !projectTerminalSources.isEmpty ? [.info, .diff, .terminal] : [.info, .diff]
+        if !agentRepositories.isEmpty { tabs.append(.agent) }
+        return tabs
     }
 
     var stagingCheckouts: [ProjectStaging] {
@@ -2005,7 +2007,13 @@ struct ProjectBrowserView: View {
             if model.showsCommitDiff {
                 ProjectDetailView(model: model)
             } else if let name = model.selectedProjectName {
-                HostControls(project: name, model: model)
+                Group {
+                    if model.selectedTab == .agent {
+                        AgentPane(model: model)
+                    } else {
+                        HostControls(project: name, model: model)
+                    }
+                }
                     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { hostPaneWidth = $0 }
                     .toolbar {
                         if model.showsProjectHostTabs {
@@ -2013,7 +2021,7 @@ struct ProjectBrowserView: View {
                                 HStack {
                                     Spacer(minLength: 0)
                                     HStack(spacing: 0) {
-                                        if !model.projectTerminalSources.isEmpty {
+                                        if !model.projectTerminalSources.isEmpty || !model.agentRepositories.isEmpty {
                                             HostTabs(model: model).fixedSize()
                                         }
                                         if !model.projectCheckoutSources.isEmpty {
@@ -2718,7 +2726,7 @@ private struct HostTabs: View {
             ForEach(sources, id: \.self) { source in
                 let host = model.configuration.hosts.first { .host($0.id) == source }
                 let name = host?.name ?? model.configuration.machine
-                let selected = source == model.selectedProjectHostSource
+                let selected = model.selectedTab != .agent && source == model.selectedProjectHostSource
                 Button {
                     model.selectProjectHost(source)
                 } label: {
@@ -2734,6 +2742,20 @@ private struct HostTabs: View {
                 .buttonStyle(.plain)
                 .help(name)
                 .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+            if !model.agentRepositories.isEmpty {
+                Button {
+                    model.selectedTab = .agent
+                } label: {
+                    Label("Agent", systemImage: "sparkles")
+                        .labelStyle(.titleAndIcon)
+                        .padding(.horizontal, 12)
+                        .frame(height: 28)
+                        .background(.primary.opacity(model.selectedTab == .agent ? 0.1 : 0), in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(model.selectedTab == .agent ? .isSelected : [])
             }
         }
         .padding(4)
@@ -3103,6 +3125,7 @@ struct SettingsView: View {
                     }
                     if let error = model.github.error { Text(error).foregroundStyle(.red).textSelection(.enabled) }
                 }
+                AgentPriority(model: model)
                 Section("Merged Branches") {
                     Toggle("Automatically delete merged branches", isOn: Binding(
                         get: { model.mergedBranchCleanupEnabled }, set: model.setMergedBranchCleanupEnabled

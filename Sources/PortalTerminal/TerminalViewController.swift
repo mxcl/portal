@@ -6282,8 +6282,9 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
             guard let self, let tab else { return }
             self.handleOutputProcessorEvent(event, in: tab)
         }
-        tab.session.onGeometry = { [weak tab] rows, cols in
-            tab?.outputProcessor.resize(rows: Int(rows), cols: Int(cols))
+        tab.session.onStreamFailure = { [weak self, weak tab] reason in
+            guard let self, let tab else { return }
+            self.setCommandBarStatusText("Rex stream unavailable. \(reason)", in: tab)
         }
         tab.outputProcessor.onTerminalResponse = { [weak tab] response in
             // Rex answers cursor reports itself. Only supply unanswered OSC colors.
@@ -6432,6 +6433,7 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
             case .success:
                 self.resizePtyToViewport(for: tab)
             case .failure(let error):
+                tab.inputView.isEditable = false
                 self.setCommandBarStatusText("Failed to start shell: \(error.localizedDescription)", in: tab)
             }
         }

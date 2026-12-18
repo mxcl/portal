@@ -3,7 +3,7 @@ import Darwin
 import Foundation
 
 /// A verified local build is allowed to try the experimental data channel.
-/// Unknown versions use the CLI's negotiated control API exclusively.
+/// Refuse unknown builds before requesting a data ticket.
 struct RexServer: Decodable {
     let rex_version: String
     let api_revision: Int
@@ -16,7 +16,7 @@ struct RexServer: Decodable {
 
     static func socket() throws -> String {
         let server = try JSONDecoder().decode(Self.self, from: RexClient.run(["api", "call", "server.version"]))
-        guard server.supported else { throw RexError("Untested Rex build") }
+        guard server.supported else { throw RexError("Unsupported Rex build. Open the session in Rex.app.") }
         struct Identity: Decodable { let endpoint: URL }
         let url = try JSONDecoder().decode(Identity.self, from: RexClient.run(["whoami", "--json"])).endpoint
         guard url.scheme == "unix", url.host?.isEmpty != false, url.path.hasPrefix("/") else {
@@ -28,6 +28,7 @@ struct RexServer: Decodable {
 
 final class RexStream {
     private let process = Process()
+    var pid: Int32 { process.processIdentifier }
     private let input = Pipe()
     private let output = Pipe()
     private var source: DispatchSourceRead?

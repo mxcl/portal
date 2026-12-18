@@ -22,23 +22,21 @@ app and both Rust helpers with the local Developer ID by default. Set
 ## How it works
 
 The app launches the bundled Rex CLI from Rex.app. A long-lived `rex do` Lua
-script uses the Rex control protocol for terminal input, sizes, modes and VT
-snapshots. The CLI handles server negotiation. The app targets only its own
+script uses the Rex control protocol for terminal input, sizing and
+stream tickets. The CLI handles server negotiation. The app targets only its own
 saved Rex blocks. Reattachment never resubmits pending input or creates another
 shell. Sessions created by older Portal daemons stay with those daemons.
 
 On the tested Rex 1.0.1 build (API 31, exact commit in `RexServer.supported`),
 `portal-rex-stream` reads live output via `rex.data.terminal.v1` on the local Rex
 Unix socket. The helper validates the handshake and snapshot, then forwards live
-VT bytes including OSC 133. There are no periodic screen reads in this mode.
-Older tabs can import their polling transcript once.
-
-An unknown build, failed handshake or unrecoverable stream loss selects the
-existing CLI screen poller. This requires the Rex control API to remain compatible.
-Set `REX_PORTAL_POLL=1` in the app's environment to force polling. Polling can
-miss transient updates and uses printable command records visible in Rex scrollback.
-The session JSON records the selected backend as `stream` or `poll`. Reopen a
-tab to retry streaming once any polling command has finished.
+VT bytes including OSC 133. Portal never polls the screen.
+The helper tries byte-offset resume after an abrupt socket loss. If it exits,
+Portal tries up to three fresh connections to the same block. It never retries
+shell input. An unsupported build or failed attachment displays an error.
+Existing sessions remain available in Rex.app. Reopen Portal after fixing
+compatibility to reconnect. Older sessions need an existing local journal for
+transcript replay.
 
 Portal keeps a private local VT journal beside each binding. It trims the journal
 from 12 MiB to roughly 8 MiB, favoring complete commands. The shell also saves its
@@ -57,7 +55,7 @@ A larger grid may extend beyond the Portal viewport.
 The streaming shell uses invisible OSC 133 records. Rex.app can show the initial
 shell setup and the running program. At the prompt, Portal owns line editing
 and disables shell echo, so use a separate Rex shell for ordinary interactive
-work. The polling fallback uses visible records.
+work.
 
 ## Verify
 
@@ -68,11 +66,10 @@ REX_PORTAL_INTEGRATION=1 swift test --filter Rex
 ```
 
 Run the build first. Integration tests use disposable Rex sessions. They verify
-zero screen polls during streaming, force a helper failure, restore both histories,
-and recover an exit code across a disconnect. They also check the
-shell's parent against the running Rex server PID, change the terminal size,
-disconnect during a command, check output and exit status after reattachment,
-and switch in and out of the alternate screen.
+raw overwritten output, stop the stream helper to test reconnection, force a
+failed attachment, and restore command history and an exit code across a
+disconnect. They also check the shell's parent against the Rex server PID
+and run vi with a second client attached.
 
 For a manual check, run `echo "$REX_BLOCK $$"` in Rex Portal. From a separate
 terminal, use `rex capture -b BLOCK_ID --trim` and compare the output. Quit and

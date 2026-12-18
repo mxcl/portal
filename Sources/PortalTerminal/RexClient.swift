@@ -12,7 +12,6 @@ struct RexBinding: Codable {
     let block: String
     let id: String
     var metadata: SessionMetadata
-    var backend: String?
     var statusURL: URL { Self.directory.appendingPathComponent(id + ".status") }
     var journalURL: URL { Self.directory.appendingPathComponent(id + ".vt") }
 
@@ -79,7 +78,7 @@ struct RexBinding: Codable {
 }
 
 /// Rex's CLI negotiates the server protocol. A single Lua client keeps the session
-/// attached and handles ordered input and VT screen reads without a process per key.
+/// attached and handles ordered input and terminal control without a process per key.
 final class RexClient {
     private let process: Process
     private let input = Pipe()
@@ -187,7 +186,6 @@ final class RexClient {
 
     private static let script = #"""
     local terminal = "com.superlogical.terminal"
-    local previous, previousScreen
     local function call(method, args)
         local value, err = rex.block.call(terminal, method, args)
         if not value then error(tostring(err)) end
@@ -210,29 +208,7 @@ final class RexClient {
             local p = call("process", {})
             return {idle=p.foreground and p.child and p.foreground.pid == p.child.pid}
         end
-        if q.method == "size" then return call("size", {}) end
-        if q.method ~= "snapshot" then
-            call(q.method, q.args)
-            if q.method == "clear" then previous = nil end
-            return {ok=true}
-        end
-        local screen = call("modes", {}).screen
-        local alt = screen == "alternate"
-        local result = call("format", {format="vt", trim=true, unwrap=not alt,
-            extra_cursor=alt, extra_modes=alt, max_bytes=900000})
-        local content = result.content
-        if result.id then
-            local parts, offset = {content}, #content
-            repeat
-                local page = call("blob_read", {id=result.id, offset=offset, max_bytes=900000})
-                parts[#parts+1] = page.data
-                offset = offset + #page.data
-            until page.eof
-            content = table.concat(parts)
-        end
-        if content == previous and screen == previousScreen then return {changed=false} end
-        previous, previousScreen = content, screen
-        return {changed=true, alternate=alt, content=content}
+        return call(q.method, q.args)
     end
     for line in io.lines() do
         local ok, response = pcall(perform, rex.json.decode(line))

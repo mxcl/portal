@@ -17,7 +17,6 @@ extension PtySession {
 final class PtySession {
     var onOutput: ((String) -> Void)?
     var onHistoryOutput: ((String) -> Void)?
-    var onGeometry: ((UInt16, UInt16) -> Void)?
     var onExit: ((Int32) -> Void)?
     var onReady: ((Bool) -> Void)?
     var onPresence: ((Int) -> Void)?
@@ -45,26 +44,15 @@ final class PtySession {
     var onConnectionChange: ((Bool) -> Void)?
     private var binding: RexBinding?
     private var client: RexClient?
-    private lazy var transcript = RexTranscript(id: sessionRef.sessionID)
-    private var timer: DispatchSourceTimer?
-    private var lastActivity = Date()
+    var onStreamFailure: ((String) -> Void)?
     private var lastInput = Date.distantPast
     private var stopped = false
     private var stream: RexStream?
     private var journal: RexJournal?
-    private var streamFailed = false
     private var interruptGeneration = 0
-    private var snapshots = 0
-    private var streamedBytes = 0
-
-    // Runtime counters let integration tests distinguish a real stream from fast polling.
-    func diagnostics() -> (streamedBytes: Int, snapshots: Int) {
-        queue.sync { (streamedBytes, snapshots) }
-    }
+    var streamPID: Int32? { queue.sync { stream?.pid } }
 
     private var geometry: (rows: UInt16, cols: UInt16)?
-
-    deinit { timer?.cancel() }
 
     func start(shellPath: String, create: Bool, workingDirectory: URL,
                completion: @escaping (Result<Void, Error>) -> Void) {
@@ -84,11 +72,6 @@ final class PtySession {
                     self?.onConnectionChange?(true)
                     self?.onReady?(create)
                 }
-                let source = DispatchSource.makeTimerSource(queue: queue)
-                source.setEventHandler { [weak self] in self?.poll() }
-                timer = source
-                source.schedule(deadline: stream == nil ? .now() : .distantFuture)
-                source.resume()
             } catch {
                 finish()
                 if create { try? binding?.close() }
@@ -99,61 +82,27 @@ final class PtySession {
     }
 
     private func connect(_ target: RexBinding, replay: Bool) throws {
+        guard let helper else { throw RexError("Missing Rex stream helper") }
         let connection = try RexClient(target)
-        _ = try connection.request("size")
+        let channel = try RexStream(client: connection, block: target.block, helper: helper)
         if let geometry {
             _ = try connection.request("resize", ["rows": Int(geometry.rows), "columns": Int(geometry.cols)])
         }
-        var history = try journal?.read() ?? ""
-        // An in-flight polling envelope still emits printable records.
-        let pendingPoll = target.backend == "poll" && RexJournal.unfinished(history)
-        if let helper, !pendingPoll, !streamFailed && ProcessInfo.processInfo.environment["REX_PORTAL_POLL"] != "1" {
-            do {
-                stream = try RexStream(client: connection, block: target.block, helper: helper)
-            } catch {
-                NSLog("Rex stream unavailable, using polling: %@", error.localizedDescription)
-                streamFailed = true
-            }
-        }
-
-        // Import pre-streaming scrollback once. On downgrade prime the fallback's
-        // diff against Rex's existing screen without emitting it a second time.
-        if (replay && target.backend == nil && history.isEmpty) ||
-            (stream == nil && (replay || target.backend == "stream")) {
-            let previous = try readScreen(connection)
-            if replay && history.isEmpty && target.backend == nil {
-                history = previous
-                try journal?.append(previous)
-            }
-        }
+        let history = try journal?.read() ?? ""
         client = connection
+        stream = channel
         if RexJournal.unfinished(history) {
             recoverDetachedCommand(target, generation: interruptGeneration)
         }
         if replay { onHistoryOutput?(history) }
-        if stream == nil, let geometry { onGeometry?(geometry.rows, geometry.cols) }
-        if var current = binding {
-            current.backend = stream == nil ? "poll" : "stream"
-            try current.save()
-            binding = current
-        }
-        stream?.listen(on: queue, receive: { [weak self] text in
+        channel.listen(on: queue, receive: { [weak self] text in
             guard let self, !self.stopped else { return }
-            self.streamedBytes += text.utf8.count
             self.deliver(text)
         }, ended: { [weak self] in
             guard let self, !self.stopped else { return }
             // The helper already attempted byte resume. Never reissue shell input.
-            self.streamFailed = true
             self.disconnect()
         })
-    }
-
-    private func readScreen(_ client: RexClient) throws -> String {
-        snapshots += 1
-        let snapshot = try client.request("snapshot")
-        guard let screen = snapshot["content"] as? String else { return "" }
-        return transcript.update(screen, isAlternate: snapshot["alternate"] as? Bool == true)
     }
 
     private func deliver(_ text: String) {
@@ -163,65 +112,54 @@ final class PtySession {
         onOutput?(text)
     }
 
-    private func poll() {
-        guard !stopped, let binding else { return }
-        do {
-            if client == nil {
-                try connect(binding, replay: false)
-                DispatchQueue.main.async { [weak self] in self?.onConnectionChange?(true) }
-            }
-            guard stream == nil, let client else { return }
-            let delta = try readScreen(client)
-            if !delta.isEmpty {
-                deliver(delta)
-                lastActivity = Date()
-            }
-            let idle = Date().timeIntervalSince(lastActivity)
-            timer?.schedule(deadline: .now() + (idle < 1 ? 0.035 : idle < 5 ? 0.15 : 1.0))
-        } catch {
-            disconnect()
-            if let live = try? RexClient.sessionIDs(),
-               !live.contains(binding.session) || (try? binding.blocks().contains(binding.block)) == false {
-                if live.contains(binding.session) { try? binding.close() }
-                binding.forget()
-                finish()
-                DispatchQueue.main.async { [weak self] in self?.onExit?(-1) }
-            }
-        }
-    }
-
     private func disconnect() {
         stream = nil
         client = nil
         DispatchQueue.main.async { [weak self] in self?.onConnectionChange?(false) }
-        timer?.schedule(deadline: .now() + 1)
+        retryStream(attempt: 1)
+    }
+
+    // Only reconnect after transport failure. A fresh attachment never replays input.
+    private func retryStream(attempt: Int) {
+        queue.asyncAfter(deadline: .now() + .seconds(attempt)) { [weak self] in
+            guard let self, !self.stopped, let binding = self.binding else { return }
+            do {
+                try self.connect(binding, replay: false)
+                DispatchQueue.main.async { [weak self] in self?.onConnectionChange?(true) }
+            } catch {
+                if let live = try? RexClient.sessionIDs(),
+                   !live.contains(binding.session) || (try? binding.blocks().contains(binding.block)) == false {
+                    binding.forget()
+                    self.finish()
+                    DispatchQueue.main.async { [weak self] in self?.onExit?(-1) }
+                } else if attempt < 3 {
+                    self.retryStream(attempt: attempt + 1)
+                } else {
+                    let message = error.localizedDescription
+                    self.finish()
+                    DispatchQueue.main.async { [weak self] in self?.onStreamFailure?(message) }
+                }
+            }
+        }
     }
 
     private func send(_ method: String, _ args: [String: Any]) {
         guard !stopped, let client else { return }
         do {
             _ = try client.request(method, args)
-            lastActivity = Date()
-            if stream == nil { timer?.schedule(deadline: .now() + 0.01) }
         } catch {
             // A failed write might already have reached the shell. Never resend input.
             disconnect()
         }
     }
 
-    // Give queued terminal bytes a chance to finish the block first. Only
-    // polling needs to recheck when an in-flight stream command loses its socket.
+    // Give queued terminal bytes a chance to finish the block first.
     private func recoverDetachedCommand(_ target: RexBinding, generation: Int) {
         queue.asyncAfter(deadline: .now() + 0.5) { [weak self] in
             guard let self, !self.stopped, self.client != nil,
                   generation == self.interruptGeneration else { return }
             guard let data = try? String(contentsOf: target.statusURL, encoding: .utf8),
-                  data.hasSuffix("\n"), let status = UInt8(data.dropLast()) else {
-                if self.stream == nil {
-                    self.recoverDetachedCommand(target, generation: generation)
-                }
-                return
-            }
+                  data.hasSuffix("\n"), let status = UInt8(data.dropLast()) else { return }
             guard let history = try? self.journal?.read(), RexJournal.unfinished(history) else { return }
             self.deliver("\r\n[Output may be missing while detached]\r\n\u{1b}]133;D;\(status)\u{7}")
         }
@@ -246,14 +184,14 @@ final class PtySession {
             try? FileManager.default.removeItem(at: binding.statusURL)
             let script = prefix + PortalCommandEnvelope.shellScript(for: command,
                 exitsShellAfterCompletion: exitsShellAfterCompletion, statusURL: binding.statusURL)
-            send("write", ["data": stream == nil ? transcript.envelope(script) : script])
+            send("write", ["data": script])
         }
     }
 
     func writeEnvelope(_ script: String) {
         queue.async { [self] in
             interruptGeneration += 1
-            send("write", ["data": stream == nil ? transcript.envelope(script) : script])
+            send("write", ["data": script])
         }
     }
 
@@ -268,7 +206,6 @@ final class PtySession {
         queue.async { [self] in
             guard geometry?.rows != rows || geometry?.cols != cols else { return }
             geometry = (rows, cols)
-            if stream == nil { onGeometry?(rows, cols) }
             send("resize", ["rows": Int(rows), "columns": Int(cols)])
         }
     }
@@ -300,7 +237,6 @@ final class PtySession {
         queue.async { [self] in
             send("clear", [:])
             do { try journal?.clear() } catch { NSLog("Rex history clear failed: %@", error.localizedDescription) }
-            transcript = RexTranscript(id: sessionRef.sessionID)
         }
     }
 
@@ -318,8 +254,6 @@ final class PtySession {
 
     private func finish() {
         stopped = true
-        timer?.cancel()
-        timer = nil
         stream = nil
         client = nil
     }

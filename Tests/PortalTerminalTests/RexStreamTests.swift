@@ -3,7 +3,7 @@ import Testing
 @testable import PortalTerminal
 
 struct RexStreamTests {
-    @Test func unknownBuildUsesPolling() {
+    @Test func unknownBuildIsUnsupported() {
         #expect(!RexServer(rex_version: "1.0.1", api_revision: 31, commit: "different").supported)
         #expect(!RexServer(rex_version: "2", api_revision: 32, commit: "future").supported)
     }
@@ -91,13 +91,13 @@ struct RexStreamTests {
         session.write(":q!\r")
         try await log.wait(for: "\u{1b}[?1049l")
         try await log.wait(for: "\u{1b}]133;D;0\u{7}")
-        #expect(session.diagnostics().snapshots == 0)
+        #expect(session.streamPID != nil)
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["REX_PORTAL_INTEGRATION"] == "1"))
-    func streamThenFallbackThenRestore() async throws {
+    func streamReconnectAndRestore() async throws {
         let id = UUID().uuidString
-        let helper = URL(fileURLWithPath: "TerminalHelpers/target/release/portal-rex-stream")
+        let helper = URL(fileURLWithPath: ".build/Rex Portal.app/Contents/Helpers/portal-rex-stream")
         let missing = helper.appendingPathExtension("missing")
         func open(_ create: Bool, _ executable: URL, _ log: Log) async throws -> PtySession {
             let session = PtySession(sessionRef: .local(id), streamHelper: executable)
@@ -119,53 +119,57 @@ struct RexStreamTests {
         try await first.wait(for: "\u{1b}]133;R;\u{7}")
         session.writeEnvelope("PROMPT=''; RPROMPT=''; PS2=''; unsetopt prompt_cr prompt_sp; printf '\\033]133;R;%s\\a' \"$(pwd | base64)\"\n")
         try await first.wait(for: "\u{1b}]133;R;L")
-        session.writeEnvelope(PortalCommandEnvelope.shellScript(for: #"printf 'FIRST\rFINAL\n'; false"#))
+        session.writeCommand(#"saved_pid=$$; printf 'FIRST\rFINAL\n'; false"#)
         try await first.wait(for: "\u{1b}]133;D;1\u{7}")
         #expect(first.value().contains("FIRST\rFINAL"))
-        let stats = session.diagnostics()
-        #expect(stats.streamedBytes > 0)
-        #expect(stats.snapshots == 0)
+        let originalPID = try #require(session.streamPID)
         let target = try RexBinding.load(id)
-        #expect(target.backend == "stream")
         let capture = try RexClient.run(["capture", "-b", target.block, "--trim"])
         let visible = String(decoding: capture, as: UTF8.self)
         #expect(!visible.contains("~RP"))
         #expect(!visible.contains("__portal_cmd="))
         try await verifySharedVim(target, session, first)
+        // Terminate only this fixture's data helper. The same shell should
+        // resume streaming without a new bootstrap or duplicate command.
+        let connections = Log()
+        session.onConnectionChange = { connections.append($0 ? "connected" : "lost ") }
+        #expect(kill(originalPID, SIGTERM) == 0)
+        try await connections.wait(for: "lost connected")
+        #expect(try #require(session.streamPID) != originalPID)
+        session.writeCommand("echo STREAM_RECONNECTED")
+        try await first.wait(for: "STREAM_RECONNECTED")
+        try await first.wait(for: "\u{1b}]133;D;0\u{7}", count: 2)
+        session.updateState(title: "test", cwd: "/tmp", createdAt: Date(), commandCount: 3,
+                            lastCommandAt: Date(), runningCommand: nil, commandHistory: ["echo STREAM_RECONNECTED"])
         session.stop()
-        _ = session.diagnostics()
+        #expect(session.streamPID == nil)
 
-        // Simulate a broken data helper while the control connection is healthy.
-        let fallback = Log()
-        let polling = try await open(false, missing, fallback)
-        defer { polling.stop() }
-        #expect(try RexBinding.load(id).backend == "poll")
-        polling.writeCommand("echo FALLBACK_OK")
-        try await fallback.wait(for: "\u{1b}]133;D;0\u{7}", count: 2)
-        #expect(fallback.value().contains("FALLBACK_OK"))
-        #expect(polling.diagnostics().snapshots > 0)
-        polling.stop()
-        _ = polling.diagnostics()
+        // A failed cold attachment must leave the binding and journal intact.
+        let before = try Data(contentsOf: target.journalURL)
+        await #expect(throws: (any Error).self) { try await open(false, missing, Log()) }
+        #expect(try Data(contentsOf: target.journalURL) == before)
+        #expect(try RexBinding.load(id).metadata.commandHistory == ["echo STREAM_RECONNECTED"])
+        #expect(try target.blocks().contains(target.block))
 
         let restored = Log()
         let reopened = try await open(false, helper, restored)
         defer { reopened.stop() }
         #expect(try RexBinding.load(id).block == target.block)
         #expect(restored.value().components(separatedBy: "FIRST\rFINAL").count == 2)
-        #expect(restored.value().components(separatedBy: "FALLBACK_OK").count == 2)
-        reopened.writeCommand("echo STREAM_AGAIN; sleep 0.6; (exit 42)")
+        #expect(restored.value().components(separatedBy: "STREAM_RECONNECTED").count == 2)
+        reopened.writeCommand(#"test "$saved_pid" = "$$" && echo STREAM_AGAIN; sleep 0.6; (exit 42)"#)
         try await restored.wait(for: "STREAM_AGAIN")
-        #expect(reopened.diagnostics().snapshots == 0)
+        #expect(reopened.streamPID != nil)
         reopened.stop()
-        _ = reopened.diagnostics()
+        #expect(reopened.streamPID == nil)
         try await Task.sleep(for: .seconds(1))
         let cold = Log()
         let final = try await open(false, helper, cold)
         defer { final.stop() }
         try await cold.wait(for: "\u{1b}]133;D;42\u{7}")
         #expect(cold.value().contains("Output may be missing"))
-        #expect(final.diagnostics().snapshots == 0)
+        #expect(final.streamPID != nil)
         final.stop()
-        _ = final.diagnostics()
+        #expect(final.streamPID == nil)
     }
 }

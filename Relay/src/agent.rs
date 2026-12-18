@@ -14,6 +14,19 @@ pub(super) async fn enqueue(
         "pull_request" => "pull_request",
         _ => return Ok(()),
     };
+    // A fix PR is already being monitored by the issue worker.
+    if kind == "pull_request"
+        && payload
+            .pointer("/pull_request/head/ref")
+            .and_then(Value::as_str)
+            .is_some_and(|branch| branch.starts_with("codex/stargate-"))
+        && payload
+            .pointer("/pull_request/head/repo/id")
+            .and_then(Value::as_i64)
+            == Some(repo)
+    {
+        return Ok(());
+    }
     let Some(number) = payload[kind]["number"].as_i64().filter(|n| *n > 0) else {
         return Ok(());
     };
@@ -36,6 +49,7 @@ pub(super) struct Input {
     priority: Option<Vec<String>>,
     repository: Option<String>,
     enabled: Option<bool>,
+    confirm: Option<i64>,
     finished: Option<i64>,
     result: Option<String>,
 }
@@ -99,6 +113,21 @@ pub(super) async fn exchange(
                     .bind(user).bind(id).execute(&mut *tx).await?;
             }
         }
+        if let Some(number) = input.confirm {
+            let changed = sqlx::query(
+                "UPDATE agent_jobs SET started=unixepoch()
+                WHERE owner=? AND repo_id=? AND number=? AND result IS NULL AND user_id=?",
+            )
+            .bind(device)
+            .bind(id)
+            .bind(number)
+            .bind(user)
+            .execute(&mut *tx)
+            .await?;
+            if changed.rows_affected() != 1 {
+                return Err(WebError::bad_request("Agent job cancelled or reassigned"));
+            }
+        }
         if let (Some(n), Some(result)) = (input.finished, input.result) {
             sqlx::query("UPDATE agent_jobs SET result=? WHERE owner=? AND repo_id=? AND number=? AND result IS NULL")
                 .bind(result.chars().take(500).collect::<String>()).bind(device).bind(id).bind(n).execute(&mut *tx).await?;
@@ -120,6 +149,12 @@ pub(super) async fn exchange(
     }
     let enabled = sqlx::query_scalar::<_,String>("SELECT repository FROM tracked JOIN agent_enabled ON repository_id=repo_id WHERE device=? AND user_id=?")
         .bind(device).bind(user).fetch_all(&mut *tx).await?;
+    // A lost response or a sleeping worker can lose its reservation. Publishing requires
+    // a fresh confirmation by the same owner. Never replay a confirmed job.
+    sqlx::query("UPDATE agent_jobs SET owner=NULL,machine=NULL WHERE user_id=? AND started IS NULL AND reserved<unixepoch()-60")
+        .bind(user).execute(&mut *tx).await?;
+    sqlx::query("UPDATE agent_jobs SET result='Interrupted — check GitHub' WHERE user_id=? AND started<unixepoch()-3600 AND result IS NULL")
+        .bind(user).execute(&mut *tx).await?;
     let mut claim = None;
     if !input.available.is_empty() {
         claim = claim_next(&mut tx, user, device, &input.machine, &names).await?;
@@ -156,7 +191,7 @@ async fn claim_next(
     let Some(row) = row else { return Ok(None) };
     let id: i64 = row.get(0);
     let number: i64 = row.get(1);
-    sqlx::query("UPDATE agent_jobs SET owner=?,machine=?,started=unixepoch() WHERE user_id=? AND repo_id=? AND number=?")
+    sqlx::query("UPDATE agent_jobs SET owner=?,machine=?,reserved=unixepoch() WHERE user_id=? AND repo_id=? AND number=?")
         .bind(device).bind(machine).bind(user).bind(id).bind(number).execute(&mut **tx).await?;
     Ok(Some(
         json!({"repository":row.get::<String,_>(3),"number":number,"kind":row.get::<String,_>(2),"repoID":id}),

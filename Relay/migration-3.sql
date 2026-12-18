@@ -9,6 +9,6 @@ CREATE TABLE agent_enabled (
 CREATE TABLE agent_jobs (
     user_id INTEGER NOT NULL, repo_id INTEGER NOT NULL, number INTEGER NOT NULL,
     kind TEXT NOT NULL, created INTEGER NOT NULL DEFAULT (unixepoch()),
-    owner BLOB, machine TEXT, started INTEGER, result TEXT,
+    owner BLOB, machine TEXT, reserved INTEGER, started INTEGER, result TEXT,
     PRIMARY KEY(user_id, repo_id, number)
 );

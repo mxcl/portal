@@ -25,6 +25,8 @@ public struct GitHubNotification: Codable, Identifiable, Equatable, Sendable {
 }
 
 public struct GitHubState: Codable, Equatable, Sendable {
+    public var agents: AgentState?
+    public var agentError: String?
     public var connected = false
     public var status = "Not connected"
     public var pushStatus = "Not registered"
@@ -64,6 +66,8 @@ public struct GitHubState: Codable, Equatable, Sendable {
 }
 
 public enum GitHubAction: Codable, Sendable {
+    case agentMode(String, Bool)
+    case agentPriority([String])
     case connect, refresh, disconnect, requestNotificationPermission, installations
     case notificationOpened(id: String)
     case hubVisibility(Bool)

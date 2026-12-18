@@ -15,6 +15,10 @@ public final class GitHubController: NSObject, UNUserNotificationCenterDelegate 
     private var deviceToken: String?
     private var task: Task<Void, Never>?
     private let retryWait = GitHubRetryWait()
+    private var agentPoll: Task<Void, Never>?
+    private var agentWork: Task<Void, Never>?
+    private var agentChecking = false
+    private var toolCheck: (date: Date, user: Int)?
     private var liveTask: Task<Void, Never>?
     private var liveSocket: URLSessionWebSocketTask?
     private lazy var visibility = GitHubVisibilityLease { [weak self] visible in
@@ -110,6 +114,8 @@ public final class GitHubController: NSObject, UNUserNotificationCenterDelegate 
     }
 
     public func shutdown() {
+        agentPoll?.cancel()
+        agentWork?.cancel()
         task?.cancel()
         retryWait.interrupt()
         stopLiveUpdates()
@@ -233,7 +239,13 @@ public final class GitHubController: NSObject, UNUserNotificationCenterDelegate 
                     do { try await Task.sleep(for: .seconds(3)) } catch { return }
                     self?.refresh(catchUp: false)
                 }
+            case .agentMode(let repository, let enabled):
+                try await configureAgents(AgentInput(repository: repository, enabled: enabled))
+            case .agentPriority(let names):
+                try await configureAgents(AgentInput(priority: names))
             case .disconnect:
+                agentPoll?.cancel()
+                agentWork?.cancel()
                 task?.cancel()
                 retryWait.interrupt()
                 stopLiveUpdates()
@@ -260,8 +272,101 @@ public final class GitHubController: NSObject, UNUserNotificationCenterDelegate 
         } catch { model.github.error = error.localizedDescription }
     }
 
+    private func exchangeAgents(_ input: AgentInput, session: UUID) async throws -> AgentState {
+        guard let credential, credential.session == session, let model else { throw CancellationError() }
+        var input = input
+        input.machine = model.configuration.machine
+        let data = try await request("agent", body: JSONEncoder().encode(input), relay: credential.relay, credential: session)
+        try Task.checkCancellation()
+        guard self.credential?.session == session else { throw CancellationError() }
+        return try JSONDecoder().decode(AgentState.self, from: data)
+    }
+
+    private func configureAgents(_ input: AgentInput) async throws {
+        guard let credential, let model else { return }
+        do {
+            model.github.agents = try await exchangeAgents(input, session: credential.session)
+            model.github.agentError = nil
+            checkAgents()
+        } catch { model.github.agentError = error.localizedDescription }
+    }
+
+    private func checkAgents() {
+        guard !agentChecking, let credential, let model else { return }
+        agentChecking = true
+        agentPoll?.cancel()
+        agentPoll = Task { [self] in
+            defer {
+                agentChecking = false
+                if !Task.isCancelled, model.github.agents?.enabled.isEmpty == false {
+                    agentPoll = Task { [weak self] in
+                        do { try await Task.sleep(for: .seconds(12)) } catch { return }
+                        self?.checkAgents()
+                    }
+                }
+            }
+            do {
+                var input = AgentInput()
+                var unavailable: String?
+                if let current = model.github.agents, !current.enabled.isEmpty, agentWork == nil, !model.isPaused {
+                    do {
+                        if toolCheck == nil || toolCheck!.date.timeIntervalSinceNow < -300 {
+                            let user = try await Task.detached(priority: .utility) { try AgentWorker.checkTools() }.value
+                            toolCheck = (Date(), user)
+                        }
+                        guard toolCheck?.user == current.user else { throw AgentFailure("Sign gh into the connected GitHub account.") }
+                        input.available = Array(Set(model.localProjects.values.filter { $0.placement == .checkedOut }
+                            .flatMap { $0.githubRepositories ?? [] }).intersection(current.enabled))
+                    } catch { unavailable = error.localizedDescription }
+                }
+                let state = try await exchangeAgents(input, session: credential.session)
+                model.github.agents = state
+                model.github.agentError = unavailable
+                if let job = state.claim, input.available.contains(job.repository) {
+                    startAgent(job, user: state.user, session: credential.session)
+                }
+            } catch {
+                if !Task.isCancelled { model.github.agentError = error.localizedDescription }
+            }
+        }
+    }
+
+    private func confirmAgent(_ job: AgentClaim, session: UUID) async throws {
+        guard let model, !model.isPaused else { throw CancellationError() }
+        _ = try await exchangeAgents(AgentInput(repository: job.repository, confirm: job.number), session: session)
+    }
+
+    private func startAgent(_ job: AgentClaim, user: Int, session: UUID) {
+        agentWork = Task { [self] in
+            defer { agentWork = nil; checkAgents() }
+            let result: String
+            do {
+                try await confirmAgent(job, session: session)
+                let worker = AgentWorker(job: job, user: user) { [weak self] in
+                    guard let self else { throw CancellationError() }
+                    try await self.confirmAgent(job, session: session)
+                }
+                let evaluation = Task.detached(priority: .utility) { try await worker.evaluate() }
+                result = try await withTaskCancellationHandler { try await evaluation.value } onCancel: { evaluation.cancel() }
+            } catch { result = "Stopped · " + error.localizedDescription }
+            guard !Task.isCancelled else { return }
+            for attempt in 0..<3 {
+                do {
+                    let input = AgentInput(repository: job.repository, finished: job.number, result: result)
+                    let state = try await exchangeAgents(input, session: session)
+                    model?.github.agents = state
+                    return
+                } catch {
+                    model?.github.agentError = error.localizedDescription
+                    try? await Task.sleep(for: .seconds(2 << attempt))
+                }
+            }
+        }
+    }
+
     private func refresh(catchUp: Bool) {
         guard ready, credential != nil else { return }
+        if model?.github.agents?.enabled.isEmpty == false { checkAgents() }
         retryWait.interrupt()
         schedule.request(catchUp: catchUp)
         guard task == nil else { return }
@@ -281,6 +386,7 @@ public final class GitHubController: NSObject, UNUserNotificationCenterDelegate 
                 let authorized = Set(response.authorizedRepositories).intersection(repositories)
                 model.github.connected = true
                 model.github.status = "Connected"
+                checkAgents()
                 model.github.installationURL = response.installationURL
                 model.github.counts = model.github.counts.filter { authorized.contains($0.key) }
                     .merging(response.counts.filter { authorized.contains($0.key) }) { _, new in new }

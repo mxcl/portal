@@ -19,6 +19,15 @@ import Testing
         let id = UUID().uuidString
         let target = try RexClient.create(id: id, directory: URL(fileURLWithPath: "/tmp"), shell: "/bin/zsh")
         defer { try? target.close() }
+        let server = try RexClient.run(["whoami", "--json"])
+        let serverPID = try #require((JSONSerialization.jsonObject(with: server) as? [String: Any])?["pid"] as? Int)
+        let info = try RexClient.run(["block", "call", "-b", target.block, "process"])
+        let child = try #require((JSONSerialization.jsonObject(with: info) as? [String: Any])?["child"] as? [String: Any])
+        let shellPID = try #require(child["pid"] as? Int)
+        var process = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        #expect(proc_pidinfo(Int32(shellPID), PROC_PIDTBSDINFO, 0, &process, size) == size)
+        #expect(Int(process.pbi_ppid) == serverPID)
         var client: RexClient? = try RexClient(target)
         var transcript = RexTranscript(id: id)
         func write(_ script: String) throws {
@@ -50,9 +59,18 @@ import Testing
         client = try RexClient(saved)
         transcript = RexTranscript(id: id)
         let replay = try read(until: "133;D;1")
-        #expect(replay.contains("BEFORE-"))
-        #expect(replay.contains("AFTER-"))
+        #expect(replay.contains("BEFORE-\(shellPID)"))
+        #expect(replay.contains("AFTER-\(shellPID)"))
         #expect(replay.contains("133;C;"))
         #expect(try RexBinding.list().contains { $0.sessionID == id })
+        try write(PortalCommandEnvelope.shellScript(for: #"printf '\033[?1049h\033[2J\033[HREX-FULLSCREEN'; sleep 0.5; printf '\033[?1049l'"#))
+        let alt = try read(until: "REX-FULLSCREEN")
+        #expect(alt.contains("\u{1b}[?1049h"))
+        let primary = try read(until: "133;D;0")
+        #expect(primary.contains("\u{1b}[?1049l"))
+        client = nil
+        try target.close()
+        #expect(throws: RexError.self) { try RexBinding.load(id) }
+        #expect(try !RexClient.sessionIDs().contains(target.session))
     }
 }

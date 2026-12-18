@@ -1,32 +1,52 @@
 # Rex Portal
 
-A standalone macOS terminal extracted from Portal. The app opens local shells
-with command blocks, completion, searchable history and native tabs. It uses
-Portal’s PTY daemon for now. Rex integration is the next experiment.
+A macOS terminal with Portal’s command blocks, completions and history. Rex Server
+owns each local shell. Each new tab creates a Rex session and records the exact
+session and block IDs under `~/Library/Application Support/RexPortal/Rex`.
+Closing a used tab detaches it. **Exit Terminal Session** closes its Rex pane.
 
 ## Run
 
-On macOS 26 or later, with Xcode and Rust installed, run
+Install Rex in `/Applications/Rex.app`. This build was tested with Rex 1.0.1
+on macOS with Xcode and Rust. The deployment target is macOS 26.
 
 ```sh
 ./scripts/build.sh
 open ".build/Rex Portal.app"
 ```
 
-The first build downloads checksum-pinned Fig completion specs. The app and
-helpers authenticate each other using Developer ID team ZU76A67LGU. Use the
-signed bundle for interactive sessions. The build stays in this checkout.
+The build downloads checksum-pinned Fig completions on first use. It signs the
+app and completion helper with the local Developer ID by default. Set
+`PORTAL_SIGNING_IDENTITY=-` for an ad hoc local build.
 
-State lives under `~/Library/Application Support/RexPortal/Terminal`.
-Closing a used tab detaches the shell. Exit the session to terminate it.
+## How it works
 
-## Check
+The app launches the bundled Rex CLI from Rex.app. A long-lived `rex do` Lua
+script uses the Rex control protocol for terminal input, sizes, modes and VT
+snapshots. The CLI handles server negotiation. The app targets only its own
+saved Rex blocks. Reattachment never resubmits pending input or creates another
+shell. Sessions created by older Portal daemons stay with those daemons.
+
+Rex 1.0.1 does not implement `rex block stream`. Portal polls rendered screens,
+so transient updates can be lost and long scrollbacks can be expensive. The shell
+prints session-specific records for command boundaries, working directory and exit
+status. Portal converts them to OSC 133 for its renderer. They are visible in
+Rex's own scrollback and include base64-encoded command text. Treat the scrollback
+and local session metadata as sensitive. This prototype supports local shells only.
+
+## Verify
 
 ```sh
 swift test
 cargo test --locked --manifest-path TerminalHelpers/Cargo.toml
-python3 scripts/test-terminal-sessions.py ".build/Rex Portal.app"
+REX_PORTAL_INTEGRATION=1 swift test --filter RexTests
 ```
 
-The last check uses the signed helpers and an isolated socket. It verifies
-detach, continued execution, history replay, reattachment and shell exit.
+The integration test creates and removes a temporary Rex session. It checks the
+shell's parent against the running Rex server PID, changes the terminal size,
+disconnects during a command, checks output and exit status after reattachment,
+and switches in and out of the alternate screen.
+
+For a manual check, run `echo "$REX_BLOCK $$"` in Rex Portal. From a separate
+terminal, use `rex capture -b BLOCK_ID --trim` and compare the output. Quit and
+reopen Rex Portal, then repeat the command to check that the shell PID survived.

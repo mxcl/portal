@@ -47,6 +47,18 @@ replay. Output produced while detached can be missing. Treat transcripts, shell
 history and session metadata as sensitive. Exiting a session removes its binding,
 journal and status file. Quitting the app preserves them.
 
+## Sharing a terminal with Rex.app
+
+Portal requests the grid for its own block when you submit a command or resume
+typing. While another client owns the block, streaming follows the actual PTY
+dimensions from Rex, so cursor movements use the same coordinates as the shell.
+A larger grid may extend beyond the Portal viewport.
+
+The streaming shell uses invisible OSC 133 records. Rex.app can show the initial
+shell setup and the running program. At the prompt, Portal owns line editing
+and disables shell echo, so use a separate Rex shell for ordinary interactive
+work. The polling fallback uses visible records.
+
 ## Verify
 
 ```sh

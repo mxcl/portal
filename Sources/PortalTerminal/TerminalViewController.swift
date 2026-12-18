@@ -6282,7 +6282,12 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
             guard let self, let tab else { return }
             self.handleOutputProcessorEvent(event, in: tab)
         }
+        tab.session.onGeometry = { [weak tab] rows, cols in
+            tab?.outputProcessor.resize(rows: Int(rows), cols: Int(cols))
+        }
         tab.outputProcessor.onTerminalResponse = { [weak tab] response in
+            // Rex answers cursor reports itself. Only supply unanswered OSC colors.
+            guard response.hasPrefix("\u{1b}]") else { return }
             tab?.session.write(response, suppressEcho: true)
         }
         tab.session.onConnectionChange = { [weak self, weak tab] connected in
@@ -7735,7 +7740,6 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
 
     private func resizePtyToViewport(for tab: TerminalTab) {
         guard let gridSize = terminalGridSize(for: tab) else { return }
-        tab.outputProcessor.resize(rows: Int(gridSize.rows), cols: Int(gridSize.cols))
         tab.session.resize(rows: gridSize.rows, cols: gridSize.cols)
     }
 

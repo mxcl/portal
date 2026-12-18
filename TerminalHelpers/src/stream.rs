@@ -87,10 +87,21 @@ impl Decoder {
                 break;
             };
             let control: serde_json::Value = serde_json::from_slice(&payload[..end])?;
-            if !self.ready {
-                if control["type"] != "resize" { return Err("No initial Rex resize".into()); }
-                self.ready = true;
-                out.write_all(&[1])?; // signal readiness before Swift starts the shell bootstrap
+            if control["type"] == "resize" {
+                let rows = control["rows"].as_u64().ok_or("Missing Rex rows")?;
+                let cols = control["cols"].as_u64().ok_or("Missing Rex columns")?;
+                if !(1..=4096).contains(&rows) || !(1..=4096).contains(&cols) || rows * cols > 1_000_000 {
+                    return Err("Invalid Rex grid".into());
+                }
+                if !self.ready {
+                    self.ready = true;
+                    out.write_all(&[1])?;
+                }
+                // Local journal record only. Keep the resize ordered with the VT
+                // bytes that use it, including during byte resume and replay.
+                write!(out, "\x1b]133;G;{rows};{cols}\x07")?;
+            } else if !self.ready {
+                return Err("No initial Rex resize".into());
             }
             rest = &payload[end+2..];
         }
@@ -156,12 +167,12 @@ mod tests {
 
     #[test]
     fn fragmented_snapshot_controls_and_live_output() {
-        let data = b"GHOSTSNP\x1b\\\x1b_rex1;42;{\"type\":\"resize\"}\x1b\\\x1b]133;C;YWJj\x07hi\x1b_rex1;42;{}\x1b\\\x1b]133;D;0\x07";
+        let data = b"GHOSTSNP\x1b\\\x1b_rex1;42;{\"type\":\"resize\",\"rows\":59,\"cols\":189}\x1b\\\x1b]133;C;YWJj\x07hi\x1b_rex1;42;{\"type\":\"resize\",\"rows\":44,\"cols\":137}\x1b\\\x1b]133;D;0\x07";
         for size in 1..=data.len() {
             let mut decoder = Decoder::new(42);
             let mut out = vec![];
             for chunk in data.chunks(size) { decoder.feed(chunk, &mut out).unwrap(); }
-            assert_eq!(out, b"\x01\x1b]133;C;YWJj\x07hi\x1b]133;D;0\x07");
+            assert_eq!(out, b"\x01\x1b]133;G;59;189\x07\x1b]133;C;YWJj\x07hi\x1b]133;G;44;137\x07\x1b]133;D;0\x07");
             assert_eq!(decoder.received, data.len() as u64);
         }
     }

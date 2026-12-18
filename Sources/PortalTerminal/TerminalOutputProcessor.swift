@@ -215,6 +215,17 @@ final class TerminalOutputProcessor {
             case .text(let visible):
                 flushVisible(visible)
             case .marker(let marker):
+                // A resize shares the output queue with Vim's cursor addresses.
+                // Rex can select another client's grid while we are attached.
+                if case .unknown("G", let payload) = marker.kind {
+                    let fields = payload.split(separator: ";", omittingEmptySubsequences: false)
+                    if fields.count == 2, let rows = Int(fields[0]), let cols = Int(fields[1]),
+                       (1...4096).contains(rows), (1...4096).contains(cols), rows * cols <= 1_000_000 {
+                        terminalScreen.resize(rows: rows, cols: cols)
+                        styledRenderer.resize(rows: rows)
+                    }
+                    continue
+                }
                 if index != prioritizedCompletionIndex {
                     emit(.marker(marker, isReplay: isReplayingCommand))
                 }

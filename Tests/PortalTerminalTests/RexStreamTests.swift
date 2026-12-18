@@ -19,6 +19,27 @@ struct RexStreamTests {
         }
     }
 
+    @Test func vimErasesArrowIndicatorOnSharedGrid() async {
+        let processor = TerminalOutputProcessor()
+        let log = Log()
+        processor.onEvent = { event in
+            if case .snapshot(let snapshot) = event, snapshot.isAlternateScreenActive {
+                log.append(snapshot.plainText + "|")
+            }
+        }
+        processor.resize(rows: 44, cols: 137)
+        // Actual Vim showcmd paint/erase at the bottom of Rex.app's larger grid.
+        let vt = "\u{1b}]133;G;59;189\u{7}\u{1b}]133;C;dmk=\u{7}\u{1b}[?1049h" +
+            "\u{1b}[1;59rfirst\u{1b}[59;179H~@k\u{1b}[1;1H\u{7}\u{1b}[59;179H   \u{1b}[1;1H"
+        await withCheckedContinuation { completion in
+            processor.replayShellOutput(vt) { completion.resume() }
+        }
+        let last = log.value().split(separator: "|").last
+        #expect(last?.hasPrefix("first") == true)
+        #expect(last?.contains("@k") == false)
+        #expect(last?.components(separatedBy: "\n").count == 59)
+    }
+
     @Test func journalBoundsAndClear() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }
@@ -40,13 +61,37 @@ struct RexStreamTests {
         private var text = ""
         func append(_ chunk: String) { lock.withLock { text += chunk } }
         func value() -> String { lock.withLock { text } }
-        func wait(for substring: String) async throws {
+        func wait(for substring: String, count: Int = 1) async throws {
             for _ in 0..<120 {
-                if value().contains(substring) { return }
+                if value().components(separatedBy: substring).count > count { return }
                 try await Task.sleep(for: .milliseconds(50))
             }
             throw RexError("Missing output \(substring.debugDescription)")
         }
+    }
+
+    private func verifySharedVim(_ target: RexBinding, _ session: PtySession, _ log: Log) async throws {
+        let other = try RexClient(target)
+        defer { withExtendedLifetime(other) {} }
+        _ = try other.request("resize", ["rows": 59, "columns": 189])
+        _ = try other.request("own", ["block": target.block])
+        session.resize(rows: 44, cols: 137)
+        try await log.wait(for: "\u{1b}]133;G;59;189\u{7}")
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try (1...180).map { "line-\($0)" }.joined(separator: "\n").write(to: file, atomically: true, encoding: .utf8)
+        session.writeCommand("/usr/bin/vi -n -i NONE -u NONE '\(file.path)'")
+        try await log.wait(for: "\u{1b}]133;G;44;137\u{7}")
+        try await log.wait(for: "\u{1b}[?1049h")
+        let size = try other.request("size")
+        #expect(size["columns"] as? Int == 137)
+        #expect(size["rows"] as? Int == 44)
+        session.write("\u{1b}OB\u{1b}OA\u{6}")
+        try await log.wait(for: "line-50")
+        session.write(":q!\r")
+        try await log.wait(for: "\u{1b}[?1049l")
+        try await log.wait(for: "\u{1b}]133;D;0\u{7}")
+        #expect(session.diagnostics().snapshots == 0)
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["REX_PORTAL_INTEGRATION"] == "1"))
@@ -83,7 +128,10 @@ struct RexStreamTests {
         let target = try RexBinding.load(id)
         #expect(target.backend == "stream")
         let capture = try RexClient.run(["capture", "-b", target.block, "--trim"])
-        #expect(!String(decoding: capture, as: UTF8.self).contains("~RP"))
+        let visible = String(decoding: capture, as: UTF8.self)
+        #expect(!visible.contains("~RP"))
+        #expect(!visible.contains("__portal_cmd="))
+        try await verifySharedVim(target, session, first)
         session.stop()
         _ = session.diagnostics()
 
@@ -93,7 +141,7 @@ struct RexStreamTests {
         defer { polling.stop() }
         #expect(try RexBinding.load(id).backend == "poll")
         polling.writeCommand("echo FALLBACK_OK")
-        try await fallback.wait(for: "\u{1b}]133;D;0\u{7}")
+        try await fallback.wait(for: "\u{1b}]133;D;0\u{7}", count: 2)
         #expect(fallback.value().contains("FALLBACK_OK"))
         #expect(polling.diagnostics().snapshots > 0)
         polling.stop()

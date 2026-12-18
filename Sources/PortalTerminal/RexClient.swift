@@ -194,6 +194,12 @@ final class RexClient {
         return value
     end
     local function perform(q)
+        if q.method == "own" then
+            local result, err = rex.call("session.own_block", {session_id=rex.session_id,
+                block_ids={q.args.block}, mode="take"})
+            if not result then error(tostring(err)) end
+            return result
+        end
         if q.method == "ticket" then
             local result, err = rex.call("data.connect", {session_id=rex.session_id,
                 block_id=q.args.block, data_ref_id="terminal", subprotocol="rex.data.terminal.v1"})
@@ -204,6 +210,7 @@ final class RexClient {
             local p = call("process", {})
             return {idle=p.foreground and p.child and p.foreground.pid == p.child.pid}
         end
+        if q.method == "size" then return call("size", {}) end
         if q.method ~= "snapshot" then
             call(q.method, q.args)
             if q.method == "clear" then previous = nil end

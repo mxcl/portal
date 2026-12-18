@@ -48,6 +48,7 @@ final class PtySession {
     private lazy var transcript = RexTranscript(id: sessionRef.sessionID)
     private var timer: DispatchSourceTimer?
     private var lastActivity = Date()
+    private var lastInput = Date.distantPast
     private var stopped = false
     private var stream: RexStream?
     private var journal: RexJournal?
@@ -130,6 +131,7 @@ final class PtySession {
             recoverDetachedCommand(target, generation: interruptGeneration)
         }
         if replay { onHistoryOutput?(history) }
+        if stream == nil, let geometry { onGeometry?(geometry.rows, geometry.cols) }
         if var current = binding {
             current.backend = stream == nil ? "poll" : "stream"
             try current.save()
@@ -225,10 +227,22 @@ final class PtySession {
         }
     }
 
+    // Only explicit user input should take the PTY size from Rex.app. A
+    // background restore or layout pass should never take over another window.
+    private func claimGrid(force: Bool = false) {
+        let now = Date()
+        defer { lastInput = now }
+        guard let binding, let client, geometry != nil,
+              force || now.timeIntervalSince(lastInput) > 1 else { return }
+        // Older versions may lack ownership. A rejected claim is safe to ignore.
+        _ = try? client.request("own", ["block": binding.block])
+    }
+
     func writeCommand(_ command: String, prefix: String = "", exitsShellAfterCompletion: Bool = false) {
         queue.async { [self] in
             guard let binding, !stopped else { return }
             interruptGeneration += 1
+            claimGrid(force: true)
             try? FileManager.default.removeItem(at: binding.statusURL)
             let script = prefix + PortalCommandEnvelope.shellScript(for: command,
                 exitsShellAfterCompletion: exitsShellAfterCompletion, statusURL: binding.statusURL)
@@ -244,13 +258,17 @@ final class PtySession {
     }
 
     func write(_ data: Data, suppressEcho: Bool) {
-        queue.async { [self] in send("write", ["data": String(decoding: data, as: UTF8.self)]) }
+        queue.async { [self] in
+            if !suppressEcho { claimGrid() }
+            send("write", ["data": String(decoding: data, as: UTF8.self)])
+        }
     }
 
     func resize(rows: UInt16, cols: UInt16) {
         queue.async { [self] in
             guard geometry?.rows != rows || geometry?.cols != cols else { return }
             geometry = (rows, cols)
+            if stream == nil { onGeometry?(rows, cols) }
             send("resize", ["rows": Int(rows), "columns": Int(cols)])
         }
     }

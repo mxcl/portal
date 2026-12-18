@@ -1,7 +1,6 @@
 #if os(macOS)
 import Foundation
 import Darwin
-import Security
 
 extension PtySession {
     var supportsBinaryInput: Bool { true }
@@ -15,165 +14,6 @@ extension PtySession {
     }
 }
 
-private protocol SessionTransport: AnyObject {
-    var onText: ((String) -> Void)? { get set }
-    var onExit: ((Int32) -> Void)? { get set }
-    var onDiagnostic: ((String) -> Void)? { get set }
-
-    func start() throws
-    func send(_ line: String) throws
-    func close(terminate: Bool)
-}
-
-private final class LocalSessionTransport: SessionTransport {
-    var onText: ((String) -> Void)?
-    var onExit: ((Int32) -> Void)?
-    var onDiagnostic: ((String) -> Void)?
-
-    private let queue: DispatchQueue
-    private let connect: () throws -> Int32
-    private let write: (String, Int32) throws -> Void
-    private var fd: Int32 = -1
-    private var readSource: DispatchSourceRead?
-
-    init(
-        queue: DispatchQueue,
-        connect: @escaping () throws -> Int32,
-        write: @escaping (String, Int32) throws -> Void
-    ) {
-        self.queue = queue
-        self.connect = connect
-        self.write = write
-    }
-
-    func start() throws {
-        let fd = try connect()
-        self.fd = fd
-        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
-        source.setEventHandler { [weak self] in
-            guard let self else { return }
-            var buffer = [UInt8](repeating: 0, count: 8192)
-            let count = Darwin.read(fd, &buffer, buffer.count)
-            guard count > 0 else {
-                self.onExit?(0)
-                return
-            }
-            self.onText?(String(decoding: buffer[0..<count], as: UTF8.self))
-        }
-        source.resume()
-        readSource = source
-    }
-
-    func send(_ line: String) throws {
-        guard fd >= 0 else { return }
-        try write(line + "\n", fd)
-    }
-
-    func close(terminate: Bool) {
-        readSource?.cancel()
-        readSource = nil
-        if fd >= 0 {
-            Darwin.close(fd)
-            fd = -1
-        }
-    }
-}
-
-final class ProcessSessionTransport: SessionTransport {
-    var onText: ((String) -> Void)?
-    var onExit: ((Int32) -> Void)?
-    var onDiagnostic: ((String) -> Void)?
-
-    private let queue: DispatchQueue
-    private let process: Process
-    private let write: (String, Int32) throws -> Void
-    private var input: FileHandle?
-    private var output: FileHandle?
-    private var error: FileHandle?
-    private var errorOutput = Data()
-
-    init(
-        queue: DispatchQueue,
-        process: Process,
-        write: @escaping (String, Int32) throws -> Void
-    ) {
-        self.queue = queue
-        self.process = process
-        self.write = write
-    }
-
-    func start() throws {
-        let inputPipe = Pipe()
-        let outputPipe = Pipe()
-        let errorPipe = Pipe()
-        process.standardInput = inputPipe
-        process.standardOutput = outputPipe
-        process.standardError = errorPipe
-        let finished = DispatchGroup()
-        finished.enter()
-        finished.enter()
-        finished.enter()
-        process.terminationHandler = { _ in finished.leave() }
-        try process.run()
-        input = inputPipe.fileHandleForWriting
-        output = outputPipe.fileHandleForReading
-        error = errorPipe.fileHandleForReading
-
-        outputPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let data = handle.availableData
-            guard !data.isEmpty else {
-                handle.readabilityHandler = nil
-                finished.leave()
-                return
-            }
-            self?.queue.async {
-                self?.onText?(String(decoding: data, as: UTF8.self))
-            }
-        }
-        errorPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let data = handle.availableData
-            guard !data.isEmpty else {
-                handle.readabilityHandler = nil
-                finished.leave()
-                return
-            }
-            self?.queue.async {
-                self?.errorOutput.append(data)
-            }
-        }
-        finished.notify(queue: queue) { [weak self] in
-            guard let self else { return }
-            let message = String(data: self.errorOutput, encoding: .utf8)?
-                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            if self.process.terminationStatus != 0, !message.isEmpty {
-                self.onDiagnostic?("\nTerminal connection failed: \(message)\n")
-            }
-            self.onExit?(self.process.terminationStatus)
-        }
-    }
-
-    func send(_ line: String) throws {
-        guard let input else { return }
-        try write(line + "\n", input.fileDescriptor)
-    }
-
-    func close(terminate: Bool) {
-        output?.readabilityHandler = nil
-        error?.readabilityHandler = nil
-        try? input?.close()
-        try? output?.close()
-        try? error?.close()
-        input = nil
-        output = nil
-        error = nil
-        errorOutput.removeAll(keepingCapacity: false)
-        if terminate, process.isRunning {
-            process.terminate()
-        }
-        process.terminationHandler = nil
-    }
-}
-
 final class PtySession {
     var onOutput: ((String) -> Void)?
     var onHistoryOutput: ((String) -> Void)?
@@ -184,32 +24,7 @@ final class PtySession {
     var onInterruptReconciled: (() -> Void)?
 
     private let sessionRef: SessionRef
-    private var wireSessionID: String { sessionRef.sessionID }
-    private let clientID = UUID().uuidString
     private let queue = DispatchQueue(label: "dev.mxcl.rex-portal.session-client")
-    private var transport: (any SessionTransport)?
-    var onConnectionChange: ((Bool) -> Void)?
-    private var hasAttached = false
-    private var attachCommand: SessionWireProtocol.ClientCommand?
-    private var reconnectWorkItem: DispatchWorkItem?
-    private var reconnectAttempt = 0
-    private var transportGeneration = 0
-    private var lastGeometry: (rows: UInt16, cols: UInt16)?
-    private var protocolDecoder = SessionWireProtocol.Decoder()
-    private var pendingScreen = ""
-    private var treatsNextOutputAsLegacyHistory = false
-    private var isInterruptReconciliationScheduled = false
-    private let lifecycleLock = NSLock()
-    private var isStopped = false
-    private var didReportExit = false
-    private static let daemonStartupLock = NSLock()
-    private static let currentDaemonRequirement = """
-        anchor apple generic and \
-        certificate 1[field.1.2.840.113635.100.6.2.6] exists and \
-        certificate leaf[field.1.2.840.113635.100.6.1.13] exists and \
-        certificate leaf[subject.OU] = "ZU76A67LGU" and \
-        identifier "dev.mxcl.rex-portal.sessiond"
-        """
     private static let ignoreSIGPIPEOnce: Void = {
         _ = Darwin.signal(SIGPIPE, SIG_IGN)
     }()
@@ -224,598 +39,182 @@ final class PtySession {
         self.sessionRef = sessionRef
     }
 
-    deinit {
-        reconnectWorkItem?.cancel()
-        transport?.close(terminate: true)
-    }
+    var onConnectionChange: ((Bool) -> Void)?
+    private var binding: RexBinding?
+    private var client: RexClient?
+    private lazy var transcript = RexTranscript(id: sessionRef.sessionID)
+    private var timer: DispatchSourceTimer?
+    private var lastActivity = Date()
+    private var stopped = false
+    private var interrupted = false
+    private var geometry: (rows: UInt16, cols: UInt16)?
 
-    func start(
-        shellPath: String,
-        environment: [String: String],
-        workingDirectory: URL,
-        completion: @escaping (Result<Void, Error>) -> Void
-    ) {
-        queue.async { [weak self] in
-            guard let self, !self.hasStopped() else { return }
-            self.attachCommand = self.sessionRef.isAgent ? nil : .attachV2(version: SessionWireProtocol.currentVersion, role: .mac,
-                                           clientID: self.clientID, sessionID: self.wireSessionID,
-                                           workingDirectory: workingDirectory.path, shellPath: shellPath,
-                                           environment: environment)
+    deinit { timer?.cancel() }
+
+    func start(shellPath: String, create: Bool, workingDirectory: URL,
+               completion: @escaping (Result<Void, Error>) -> Void) {
+        queue.async { [self] in
+            guard !stopped else { return }
             do {
-                let peerVersions = try Self.supportedProtocolVersions(
-                    for: self.sessionRef.location
-                )
-                guard let version = SessionWireProtocol.macAttachVersion(peerVersions: peerVersions) else {
-                    throw Self.unsupportedProtocolError()
-                }
-                let attachCommand: SessionWireProtocol.ClientCommand
-                if self.sessionRef.isAgent {
-                    guard version >= 2 else { throw Self.unsupportedProtocolError() }
-                    attachCommand = .joinV2(version: version, role: .mac, clientID: self.clientID,
-                                            sessionID: self.wireSessionID)
-                } else if version >= SessionWireProtocol.currentVersion {
-                    attachCommand = .attachV2(
-                        version: version,
-                        role: .mac,
-                        clientID: self.clientID,
-                        sessionID: self.wireSessionID,
-                        workingDirectory: workingDirectory.path,
-                        shellPath: shellPath,
-                        environment: environment
-                    )
-                } else {
-                    attachCommand = .attach(
-                        sessionID: self.wireSessionID,
-                        workingDirectory: workingDirectory.path,
-                        shellPath: shellPath,
-                        environment: environment
-                    )
-                }
-                self.attachCommand = attachCommand
-                try self.connect()
-                guard !self.hasStopped() else {
-                    self.closeTransport(terminateBridge: true)
-                    return
-                }
-                try self.transport?.send(SessionWireProtocol.encode(attachCommand))
-                DispatchQueue.main.async {
+                guard sessionRef.location == .local else { throw RexError("Only local Rex sessions are supported") }
+                guard Bundle.main.bundleIdentifier == "dev.mxcl.rex-portal.terminal" ||
+                        ProcessInfo.processInfo.environment["REX_PORTAL_INTEGRATION"] == "1"
+                else { throw RexError("Run the packaged Rex Portal app") }
+                let id = sessionRef.sessionID
+                let target = try create ? RexClient.create(id: id, directory: workingDirectory, shell: shellPath)
+                                        : RexBinding.load(id)
+                binding = target
+                try connect(target, replay: !create)
+                DispatchQueue.main.async { [weak self] in
                     completion(.success(()))
+                    self?.onConnectionChange?(true)
+                    self?.onReady?(create)
                 }
+                let source = DispatchSource.makeTimerSource(queue: queue)
+                source.setEventHandler { [weak self] in self?.poll() }
+                timer = source
+                source.schedule(deadline: .now())
+                source.resume()
             } catch {
+                if create { try? binding?.close() }
+                binding = nil
                 DispatchQueue.main.async { completion(.failure(error)) }
-                if case .sshHost = self.sessionRef.location,
-                   (error as NSError).code != Int(EPROTONOSUPPORT) {
-                    self.reconnect()
-                }
             }
         }
     }
 
+    private func connect(_ target: RexBinding, replay: Bool) throws {
+        let connection = try RexClient(target)
+        _ = try connection.request("size")
+        if let geometry {
+            _ = try connection.request("resize", ["rows": Int(geometry.rows), "columns": Int(geometry.cols)])
+        }
+        if replay {
+            let snapshot = try connection.request("snapshot")
+            let history = transcript.update(snapshot["content"] as? String ?? "",
+                                            isAlternate: snapshot["alternate"] as? Bool == true)
+            onHistoryOutput?(history)
+        }
+        client = connection
+    }
+
+    private func poll() {
+        guard !stopped, let binding else { return }
+        do {
+            if client == nil {
+                try connect(binding, replay: false)
+                DispatchQueue.main.async { [weak self] in self?.onConnectionChange?(true) }
+            }
+            guard let client else { return }
+            let snapshot = try client.request("snapshot")
+            if let screen = snapshot["content"] as? String {
+                let delta = transcript.update(screen, isAlternate: snapshot["alternate"] as? Bool == true)
+                if !delta.isEmpty { onOutput?(delta) }
+                lastActivity = Date()
+            }
+            if interrupted, Date().timeIntervalSince(lastActivity) > 0.4,
+               try client.request("idle")["idle"] as? Bool == true {
+                interrupted = false
+                DispatchQueue.main.async { [weak self] in self?.onInterruptReconciled?() }
+            }
+            let idle = Date().timeIntervalSince(lastActivity)
+            timer?.schedule(deadline: .now() + (idle < 1 ? 0.035 : idle < 5 ? 0.15 : 1.0))
+        } catch {
+            disconnect()
+            if let live = try? RexClient.sessionIDs(), !live.contains(binding.session) {
+                binding.forget()
+                finish()
+                DispatchQueue.main.async { [weak self] in self?.onExit?(-1) }
+            }
+        }
+    }
+
+    private func disconnect() {
+        client = nil
+        DispatchQueue.main.async { [weak self] in self?.onConnectionChange?(false) }
+        timer?.schedule(deadline: .now() + 1)
+    }
+
+    private func send(_ method: String, _ args: [String: Any]) {
+        guard !stopped, let client else { return }
+        do {
+            _ = try client.request(method, args)
+            lastActivity = Date()
+            timer?.schedule(deadline: .now() + 0.01)
+        } catch {
+            // A failed write might already have reached the shell. Never resend input.
+            disconnect()
+        }
+    }
+
+    func writeEnvelope(_ script: String) {
+        queue.async { [self] in
+            send("write", ["data": transcript.envelope(script)])
+        }
+    }
+
+    func write(_ data: Data, suppressEcho: Bool) {
+        queue.async { [self] in send("write", ["data": String(decoding: data, as: UTF8.self)]) }
+    }
+
     func resize(rows: UInt16, cols: UInt16) {
-        queue.async { [weak self] in
-            self?.lastGeometry = (rows, cols)
-            self?.sendNow(.resize(rows: rows, cols: cols))
+        queue.async { [self] in
+            guard geometry?.rows != rows || geometry?.cols != cols else { return }
+            geometry = (rows, cols)
+            send("resize", ["rows": Int(rows), "columns": Int(cols)])
         }
     }
 
     func sendInterrupt() {
-        send(.interrupt)
-        queue.async { [weak self] in
-            self?.scheduleInterruptReconciliation()
+        queue.async { [self] in
+            interrupted = true
+            send("write", ["data": "\u{3}"])
         }
     }
 
     func clearHistory() {
-        send(.clearHistory)
-    }
-
-    func write(_ data: Data, suppressEcho: Bool = false) {
-        send(.input(data))
-    }
-
-    func updateState(
-        title: String,
-        cwd: String,
-        createdAt: Date,
-        commandCount: Int,
-        lastCommandAt: Date?,
-        runningCommand: String?,
-        commandHistory: [String]
-    ) {
-        let payload = SessionStatePayload(
-            title: title,
-            cwd: cwd,
-            createdAt: createdAt.timeIntervalSince1970,
-            commandCount: commandCount,
-            lastCommandAt: lastCommandAt?.timeIntervalSince1970,
-            runningCommand: runningCommand,
-            commandHistory: commandHistory
-        )
-        guard let data = try? JSONEncoder().encode(payload) else { return }
-        send(.state(data))
-    }
-
-    func stop() {
-        markStopped()
-        // Closing the transport is enough for sessiond to detach this client.
-        // Sending DETACH synchronously can beachball the UI if the daemon is wedged.
         queue.async { [self] in
-            reconnectWorkItem?.cancel()
-            reconnectWorkItem = nil
-            closeTransport(terminateBridge: true)
+            send("clear", [:])
+            transcript = RexTranscript(id: sessionRef.sessionID)
         }
     }
+
+    func updateState(title: String, cwd: String, createdAt: Date, commandCount: Int, lastCommandAt: Date?,
+                     runningCommand: String?, commandHistory: [String]) {
+        queue.async { [self] in
+            guard !stopped, var current = binding else { return }
+            current.metadata = SessionMetadata(sessionID: sessionRef.sessionID, title: title, cwd: cwd,
+                createdAt: createdAt, commandCount: commandCount, lastCommandAt: lastCommandAt,
+                runningCommand: runningCommand, commandHistory: commandHistory)
+            binding = current
+            do { try current.save() } catch { NSLog("Rex catalog: %@", error.localizedDescription) }
+        }
+    }
+
+    private func finish() {
+        stopped = true
+        timer?.cancel()
+        timer = nil
+        client = nil
+    }
+
+    func stop() { queue.async { [self] in finish() } }
 
     func kill() {
-        markStopped()
-        // Keep teardown ordered behind a pending ATTACH. A separate KILL connection can
-        // otherwise reach sessiond before that ATTACH creates the session and leave an orphan.
         queue.async { [self] in
-            try? transport?.send(SessionWireProtocol.encode(.killAttachedSession))
-            closeTransport(terminateBridge: true)
+            finish()
+            do { try binding?.close() } catch { NSLog("Rex block close: %@", error.localizedDescription) }
         }
-    }
-
-    private func markStopped() {
-        lifecycleLock.lock()
-        isStopped = true
-        didReportExit = true
-        lifecycleLock.unlock()
-    }
-
-    private func hasStopped() -> Bool {
-        lifecycleLock.lock()
-        defer { lifecycleLock.unlock() }
-        return isStopped
-    }
-
-    private func markExitReported() -> Bool {
-        lifecycleLock.lock()
-        defer { lifecycleLock.unlock() }
-        guard !isStopped, !didReportExit else { return false }
-        didReportExit = true
-        return true
-    }
-
-    private func reportExit(_ status: Int32) {
-        guard markExitReported() else { return }
-        reconnectWorkItem?.cancel()
-        reconnectWorkItem = nil
-        closeTransport(terminateBridge: true)
-        DispatchQueue.main.async { [weak self] in
-            self?.onExit?(status)
-        }
-    }
-
-    private func closeTransport(terminateBridge: Bool) {
-        transportGeneration &+= 1
-        transport?.close(terminate: terminateBridge)
-        transport = nil
-        pendingScreen = ""
-        protocolDecoder.reset()
-        treatsNextOutputAsLegacyHistory = false
-    }
-
-    static func killDetachedSession(sessionID: String) throws {
-        try killDetachedSession(sessionRef: .local(sessionID))
     }
 
     static func killDetachedSession(sessionRef: SessionRef) throws {
-        switch sessionRef.location {
-        case .local:
-            let command = SessionWireProtocol.ClientCommand.kill(sessionID: sessionRef.sessionID)
-            try sendLocalCommandNoResponse(
-                SessionWireProtocol.encode(command),
-                startsDaemon: false
-            )
-        case .sshHost:
-            let command = SessionWireProtocol.ClientCommand.kill(sessionID: sessionRef.sessionID)
-            try sendCommandNoResponse(command, location: sessionRef.location)
-        }
+        guard sessionRef.location == .local else { throw RexError("Expected a local session") }
+        try RexBinding.load(sessionRef.sessionID).close()
     }
 
     static func listSessions(location: SessionLocation = .local) throws -> [SessionMetadata] {
-        if case .local = location {
-            return try listLocalSessions(startsDaemon: true)
-        }
-        let event = try sendSingleResponseCommand(.list, location: location)
-        guard case .sessions(let data) = event else {
-            throw NSError(
-                domain: NSPOSIXErrorDomain,
-                code: Int(EPROTO),
-                userInfo: [NSLocalizedDescriptionKey: "session daemon returned an invalid LIST response"]
-            )
-        }
-        return try JSONDecoder().decode([SessionMetadata].self, from: data)
-    }
-
-    private static func listLocalSessions(
-        startsDaemon: Bool
-    ) throws -> [SessionMetadata] {
-        let event = try sendSingleResponseCommand(
-            .list,
-            location: .local,
-            startsLocalDaemon: startsDaemon
-        )
-        guard case .sessions(let data) = event else {
-            throw NSError(
-                domain: NSPOSIXErrorDomain,
-                code: Int(EPROTO),
-                userInfo: [NSLocalizedDescriptionKey: "session daemon returned an invalid LIST response"]
-            )
-        }
-        return try JSONDecoder().decode([SessionMetadata].self, from: data)
-    }
-
-    private struct SessionStatePayload: Encodable {
-        var title: String
-        var cwd: String
-        var createdAt: TimeInterval
-        var commandCount: Int
-        var lastCommandAt: TimeInterval?
-        var runningCommand: String?
-        var commandHistory: [String]
-    }
-
-    private func connect() throws {
-        let transport: any SessionTransport
-        switch sessionRef.location {
-        case .local:
-                if let process = try Self.makeLocalBridgeProcess() {
-                transport = ProcessSessionTransport(
-                    queue: queue,
-                    process: process,
-                    write: Self.writeAll
-                )
-            } else {
-                try Self.ensureDaemonIsRunning()
-                transport = LocalSessionTransport(
-                    queue: queue,
-                    connect: { try Self.connectToDaemon() },
-                    write: Self.writeAll
-                )
-            }
-        case .sshHost(let hostID):
-            let host = try Self.sshHostRecord(id: hostID)
-            transport = ProcessSessionTransport(
-                queue: queue,
-                process: Self.makeSSHBridgeProcess(host: host),
-                write: Self.writeAll
-            )
-        }
-        let generation = transportGeneration
-        transport.onText = { [weak self] text in
-            guard let self, generation == self.transportGeneration, !self.hasStopped() else { return }
-            self.consumeProtocolText(text)
-        }
-        transport.onExit = { [weak self] _ in
-            guard let self, generation == self.transportGeneration, !self.hasStopped() else { return }
-            self.reconnect()
-        }
-        transport.onDiagnostic = { [weak self] text in self?.onOutput?(text) }
-        self.transport = transport
-        do {
-            try transport.start()
-        } catch {
-            transport.close(terminate: true)
-            self.transport = nil
-            throw error
-        }
-    }
-
-    private func consumeProtocolText(_ text: String) {
-        for event in protocolDecoder.append(text) {
-            handleProtocolEvent(event)
-        }
-    }
-
-    static func agentHistory(_ text: String) -> String {
-        let history = text.replacingOccurrences(of: "\u{1b}]133;D;0\u{7}", with: "")
-        let start = "\u{1b}]133;C;Y29kZXg=\u{7}"
-        return history.contains(start) ? history : start + history
-    }
-
-    private func handleProtocolEvent(_ event: SessionWireProtocol.ServerEvent) {
-        switch event {
-        case .output(let text):
-            if treatsNextOutputAsLegacyHistory {
-                treatsNextOutputAsLegacyHistory = false
-                onHistoryOutput?(text)
-            } else {
-                onOutput?(text)
-            }
-        case .sequencedOutput(_, let text):
-            treatsNextOutputAsLegacyHistory = false
-            onOutput?(text)
-        case .history(let text):
-            treatsNextOutputAsLegacyHistory = false
-            onHistoryOutput?(text)
-        case .historyPage(_, _, _, let text):
-            treatsNextOutputAsLegacyHistory = false
-            // Fullscreen content belongs to the live screen, after command-history replay.
-            // The daemon infers an idle shell when the login process owns the TTY.
-            // For agent sessions the login process *is* Codex.
-            let history = sessionRef.isAgent ? Self.agentHistory(text) : text
-            onHistoryOutput?(history + pendingScreen)
-            pendingScreen = ""
-        case .snapshot(_, _, _, let contents):
-            pendingScreen = contents.hasPrefix("\u{1B}[?1049h") ? contents : ""
-        case .presence(let count):
-            onPresence?(count)
-        case .geometry(let rows, let cols):
-            onGeometry?(rows, cols)
-        case .protocolVersion, .supportedProtocols:
-            break
-        case .notFound:
-            // The relay can announce a reservation before the worker has started the PTY.
-            if sessionRef.isAgent && !hasAttached && reconnectAttempt < 4 { reconnect() }
-            else { reportExit(-1) }
-        case .ready(let created):
-            hasAttached = true
-            reconnectAttempt = 0
-            reconnectWorkItem?.cancel()
-            reconnectWorkItem = nil
-            if let geometry = lastGeometry {
-                sendNow(.resize(rows: geometry.rows, cols: geometry.cols))
-            }
-            DispatchQueue.main.async { [weak self] in self?.onConnectionChange?(true) }
-            treatsNextOutputAsLegacyHistory = !created
-            DispatchQueue.main.async { [weak self] in
-                self?.onReady?(created)
-            }
-        case .exit(let status):
-            reportExit(status)
-        case .sessions, .unknown:
-            break
-        }
-    }
-
-    private func send(_ command: SessionWireProtocol.ClientCommand) {
-        queue.async { [weak self] in self?.sendNow(command) }
-    }
-
-    private func sendNow(_ command: SessionWireProtocol.ClientCommand) {
-        guard !hasStopped() else { return }
-        do {
-            try transport?.send(SessionWireProtocol.encode(command))
-        } catch {
-            reconnect()
-        }
-    }
-
-    private func reconnect() {
-        guard !hasStopped(), reconnectWorkItem == nil else { return }
-        closeTransport(terminateBridge: true)
-        DispatchQueue.main.async { [weak self] in self?.onConnectionChange?(false) }
-        let delay = min(pow(2, Double(min(reconnectAttempt, 4))), 15)
-        reconnectAttempt += 1
-        let work = DispatchWorkItem { [weak self] in
-            guard let self, !self.hasStopped() else { return }
-            self.reconnectWorkItem = nil
-            do {
-                let versions = try Self.supportedProtocolVersions(for: self.sessionRef.location)
-                guard let version = SessionWireProtocol.macAttachVersion(peerVersions: versions) else {
-                    throw Self.unsupportedProtocolError()
-                }
-                let command: SessionWireProtocol.ClientCommand
-                if self.hasAttached || self.sessionRef.isAgent {
-                    // Reconnection must never create a replacement shell or repeat user input.
-                    command = Self.reattachCommand(version: version, clientID: self.clientID,
-                                                   sessionID: self.wireSessionID)
-                } else if let initial = self.attachCommand {
-                    command = initial
-                } else {
-                    return
-                }
-                try self.connect()
-                try self.transport?.send(SessionWireProtocol.encode(command))
-            } catch {
-                self.reconnect()
-            }
-        }
-        reconnectWorkItem = work
-        queue.asyncAfter(deadline: .now() + delay, execute: work)
-    }
-
-    static func reattachCommand(version: UInt16, clientID: String, sessionID: String) -> SessionWireProtocol.ClientCommand {
-        if version >= SessionWireProtocol.currentVersion {
-            return .joinV2(version: version, role: .mac, clientID: clientID, sessionID: sessionID)
-        }
-        // A v1 peer has no join-only verb. A missing session exits without starting a shell.
-        return .attach(sessionID: sessionID, workingDirectory: "/", shellPath: "/usr/bin/false",
-                       environment: ["TERM": "xterm-256color"])
-    }
-
-    private func scheduleInterruptReconciliation() {
-        guard !isInterruptReconciliationScheduled else { return }
-        isInterruptReconciliationScheduled = true
-        queue.asyncAfter(deadline: .now() + 3) { [weak self] in
-            guard let self, !self.hasStopped() else { return }
-            do {
-                let event = try Self.sendSingleResponseCommand(
-                    .list,
-                    location: self.sessionRef.location,
-                    startsLocalDaemon: false
-                )
-                guard case .sessions(let data) = event else {
-                    self.isInterruptReconciliationScheduled = false
-                    return
-                }
-                let sessions = try JSONDecoder().decode([SessionMetadata].self, from: data)
-                guard Self.commandIsStillRunning(in: sessions, sessionID: self.wireSessionID) else {
-                    self.isInterruptReconciliationScheduled = false
-                    DispatchQueue.main.async { [weak self] in
-                        self?.onInterruptReconciled?()
-                    }
-                    return
-                }
-                self.isInterruptReconciliationScheduled = false
-                self.scheduleInterruptReconciliation()
-            } catch {
-                self.isInterruptReconciliationScheduled = false
-            }
-        }
-    }
-
-    private static func commandIsStillRunning(
-        in sessions: [SessionMetadata],
-        sessionID: String
-    ) -> Bool {
-        sessions.first(where: { $0.sessionID == sessionID })?.runningCommand != nil
-    }
-
-    static func interruptReconciliationSelfTest() -> Bool {
-        let finished = SessionMetadata(
-            sessionID: "session",
-            title: "",
-            cwd: "/",
-            createdAt: .now,
-            commandCount: 1,
-            runningCommand: nil,
-            commandHistory: []
-        )
-        let running = SessionMetadata(
-            sessionID: "session",
-            title: "",
-            cwd: "/",
-            createdAt: .now,
-            commandCount: 1,
-            runningCommand: "sleep 30",
-            commandHistory: []
-        )
-        return !commandIsStillRunning(in: [], sessionID: "session")
-            && !commandIsStillRunning(in: [finished], sessionID: "session")
-            && commandIsStillRunning(in: [running], sessionID: "session")
-    }
-
-    @discardableResult
-    private static func sendSingleResponseCommand(
-        _ command: SessionWireProtocol.ClientCommand,
-        location: SessionLocation,
-        startsLocalDaemon: Bool = true
-    ) throws -> SessionWireProtocol.ServerEvent {
-        let line = SessionWireProtocol.encode(command)
-        switch location {
-        case .local:
-            if let process = try makeLocalBridgeProcess() {
-                let output = try runLocalBridgeCommand(process, command: line)
-                let response = String(decoding: output, as: UTF8.self)
-                    .split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: true)
-                    .first
-                    .map(String.init) ?? ""
-                return SessionWireProtocol.Decoder.decode(response)
-            }
-            if startsLocalDaemon {
-                try ensureDaemonIsRunning()
-            }
-            let fd = try connectToDaemon()
-            defer { close(fd) }
-            try writeAll(line + "\n", to: fd)
-            return SessionWireProtocol.Decoder.decode(try readLine(from: fd))
-        case .sshHost(let hostID):
-            let host = try sshHostRecord(id: hostID)
-            let output = try runSSHBridgeCommand(host: host, command: line)
-            let response = String(decoding: output, as: UTF8.self)
-                .split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: true)
-                .first
-                .map(String.init) ?? ""
-            return SessionWireProtocol.Decoder.decode(response)
-        }
-    }
-
-    private static func supportedProtocolVersions(
-        for location: SessionLocation
-    ) throws -> [UInt16] {
-        let event = try sendSingleResponseCommand(
-            .supportedProtocols,
-            location: location
-        )
-        guard case .supportedProtocols(let peerVersions) = event else {
-            // Protocol v1 predates discovery. A daemon that closes this probe is a v1 peer.
-            return [SessionWireProtocol.previousVersion]
-        }
-        return peerVersions
-    }
-
-    private static func unsupportedProtocolError() -> NSError {
-        NSError(
-            domain: NSPOSIXErrorDomain,
-            code: Int(EPROTONOSUPPORT),
-            userInfo: [NSLocalizedDescriptionKey: "session daemon has no compatible protocol version"]
-        )
-    }
-
-    private static func sendCommandNoResponse(
-        _ command: SessionWireProtocol.ClientCommand,
-        location: SessionLocation
-    ) throws {
-        let line = SessionWireProtocol.encode(command)
-        switch location {
-        case .local:
-            try sendLocalCommandNoResponse(line, startsDaemon: true)
-        case .sshHost(let hostID):
-            let host = try sshHostRecord(id: hostID)
-            let process = makeSSHBridgeProcess(host: host, batchMode: true)
-            let inputPipe = Pipe()
-            process.standardInput = inputPipe
-            process.standardOutput = Pipe()
-            process.standardError = Pipe()
-            try process.run()
-            try writeAll(line + "\n", to: inputPipe.fileHandleForWriting.fileDescriptor)
-            try inputPipe.fileHandleForWriting.close()
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) {
-                if process.isRunning {
-                    process.terminate()
-                }
-            }
-        }
-    }
-
-    private static func sendLocalCommandNoResponse(
-        _ command: String,
-        startsDaemon: Bool
-    ) throws {
-        if startsDaemon {
-            try ensureDaemonIsRunning()
-        }
-
-        let fd: Int32
-        do {
-            fd = try connectToDaemon()
-        } catch {
-            if !startsDaemon, isMissingDaemonConnectionError(error) {
-                return
-            }
-            throw error
-        }
-
-        defer { close(fd) }
-        try writeAll(command + "\n", to: fd)
-    }
-
-    private static func isMissingDaemonConnectionError(_ error: Error) -> Bool {
-        let nsError = error as NSError
-        guard nsError.domain == NSPOSIXErrorDomain else { return false }
-        return nsError.code == Int(ENOENT) || nsError.code == Int(ECONNREFUSED)
-    }
-
-    private static func runSSHBridgeCommand(host: SSHHostRecord, command: String) throws -> Data {
-        let process = makeSSHBridgeProcess(host: host, batchMode: true)
-        let inputPipe = Pipe()
-        process.standardInput = inputPipe
-        let output = try runProcess(process)
-        try writeAll(command + "\n", to: inputPipe.fileHandleForWriting.fileDescriptor)
-        try inputPipe.fileHandleForWriting.close()
-        return try output()
-    }
-
-    private static func runLocalBridgeCommand(_ process: Process, command: String) throws -> Data {
-        let inputPipe = Pipe()
-        process.standardInput = inputPipe
-        let output = try runProcess(process)
-        try writeAll(command + "\n", to: inputPipe.fileHandleForWriting.fileDescriptor)
-        try inputPipe.fileHandleForWriting.close()
-        return try output()
+        guard location == .local else { return [] }
+        return try RexBinding.list()
     }
 
     private static func makeLocalBridgeProcess() throws -> Process? {
@@ -824,9 +223,6 @@ final class PtySession {
         ).first(where: FileManager.default.isExecutableFile(atPath:)) else { return nil }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: path)
-        var environment = ProcessInfo.processInfo.environment
-        environment["REX_PORTAL_SESSIOND"] = try sessiondHelperPath()
-        process.environment = environment
         return process
     }
 
@@ -932,343 +328,6 @@ final class PtySession {
         }
     }
 
-    private static func readLine(from fd: Int32) throws -> String {
-        var bytes: [UInt8] = []
-        var byte: UInt8 = 0
-        while true {
-            let count = Darwin.read(fd, &byte, 1)
-            if count == 1 {
-                if byte == UInt8(ascii: "\n") {
-                    break
-                }
-                bytes.append(byte)
-            } else if count == 0 {
-                break
-            } else if errno == EINTR {
-                continue
-            } else {
-                throw posixError("read")
-            }
-        }
-        return String(decoding: bytes, as: UTF8.self)
-    }
-
-    private static func setReadTimeout(fd: Int32, microseconds: Int32) throws {
-        var timeout = timeval(tv_sec: 0, tv_usec: microseconds)
-        let timeoutSize = socklen_t(MemoryLayout.size(ofValue: timeout))
-        let result = withUnsafePointer(to: &timeout) { pointer in
-            setsockopt(
-                fd,
-                SOL_SOCKET,
-                SO_RCVTIMEO,
-                pointer,
-                timeoutSize
-            )
-        }
-        guard result == 0 else { throw posixError("setsockopt") }
-    }
-
-    private static func connectToDaemon() throws -> Int32 {
-        let fd = try connectSocketToDaemon()
-        let identity: DaemonPeerIdentity
-        do {
-            identity = try daemonPeerIdentity(fd: fd)
-            guard identity != .untrusted else {
-                throw NSError(
-                    domain: NSOSStatusErrorDomain,
-                    code: Int(errSecCSReqFailed),
-                    userInfo: [NSLocalizedDescriptionKey: "session daemon is not trusted by Portal"]
-                )
-            }
-        } catch {
-            close(fd)
-            throw error
-        }
-        return fd
-    }
-
-    private static func connectSocketToDaemon(
-        
-    ) throws -> Int32 {
-        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-        guard fd >= 0 else {
-            throw posixError("socket")
-        }
-
-        do {
-            try connect(fd: fd, path: socketPath())
-            return fd
-        } catch {
-            close(fd)
-            throw error
-        }
-    }
-
-    private enum DaemonPeerIdentity {
-        case current
-        case untrusted
-    }
-
-    private static func daemonPeerIdentity(fd: Int32) throws -> DaemonPeerIdentity {
-        var uid: uid_t = 0
-        var gid: gid_t = 0
-        guard getpeereid(fd, &uid, &gid) == 0 else {
-            throw posixError("getpeereid")
-        }
-        guard uid == geteuid() else { return .untrusted }
-
-        var token = audit_token_t()
-        var tokenLength = socklen_t(MemoryLayout<audit_token_t>.size)
-        let tokenStatus = withUnsafeMutablePointer(to: &token) { pointer in
-            getsockopt(fd, SOL_LOCAL, 0x006, pointer, &tokenLength)
-        }
-        guard tokenStatus == 0,
-              tokenLength == socklen_t(MemoryLayout<audit_token_t>.size) else {
-            throw posixError("LOCAL_PEERTOKEN")
-        }
-
-        let tokenData = withUnsafeBytes(of: &token) { Data($0) }
-        let attributes = [kSecGuestAttributeAudit: tokenData] as CFDictionary
-        var code: SecCode?
-        let status = SecCodeCopyGuestWithAttributes(nil, attributes, [], &code)
-        guard status == errSecSuccess, let code else {
-            return .untrusted
-        }
-        if SecCodeCheckValidity(code, [], try codeRequirement(currentDaemonRequirement)) == errSecSuccess {
-            return .current
-        }
-        return .untrusted
-    }
-
-    private static func connect(fd: Int32, path: String) throws {
-        var address = sockaddr_un()
-        address.sun_family = sa_family_t(AF_UNIX)
-        let pathBytes = path.utf8CString
-        guard pathBytes.count <= MemoryLayout.size(ofValue: address.sun_path) else {
-            throw NSError(
-                domain: NSPOSIXErrorDomain,
-                code: Int(ENAMETOOLONG),
-                userInfo: [NSLocalizedDescriptionKey: "daemon socket path is too long"]
-            )
-        }
-
-        withUnsafeMutableBytes(of: &address.sun_path) { buffer in
-            for index in pathBytes.indices {
-                buffer[index] = UInt8(bitPattern: pathBytes[index])
-            }
-        }
-
-        let length = socklen_t(MemoryLayout<sa_family_t>.size + pathBytes.count)
-        let result = withUnsafePointer(to: &address) { pointer in
-            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockaddrPointer in
-                Darwin.connect(fd, sockaddrPointer, length)
-            }
-        }
-        guard result == 0 else {
-            throw posixError("connect")
-        }
-    }
-
-    private static func ensureDaemonIsRunning() throws {
-        daemonStartupLock.lock()
-        defer { daemonStartupLock.unlock() }
-
-        if (try? daemonInventoryIsEmpty()) != nil {
-            return
-        } else if let fd = try? connectToDaemon() {
-            close(fd)
-            throw NSError(
-                domain: NSPOSIXErrorDomain,
-                code: Int(EPROTO),
-                userInfo: [NSLocalizedDescriptionKey: "connected session daemon cannot report inventory"]
-            )
-        }
-
-        let helper = try sessiondHelperPath()
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: helper)
-        process.arguments = ["serve"]
-        var env = ProcessInfo.processInfo.environment
-        env["REX_PORTAL_SESSIOND_SOCKET"] = socketPath()
-        process.environment = env
-        try process.run()
-
-        let deadline = Date().addingTimeInterval(2)
-        var lastError: Error?
-        while Date() < deadline {
-            do {
-                let fd = try connectToDaemon()
-                close(fd)
-                return
-            } catch {
-                lastError = error
-                usleep(50_000)
-            }
-        }
-        throw lastError ?? posixError("connect")
-    }
-
-    private static func daemonInventoryIsEmpty() throws -> Bool {
-        let fd = try connectToDaemon()
-        defer { close(fd) }
-        try writeAll("LIST\n", to: fd)
-        guard case .sessions(let data) = SessionWireProtocol.Decoder.decode(try readLine(from: fd)) else {
-            throw NSError(
-                domain: NSPOSIXErrorDomain,
-                code: Int(EPROTO),
-                userInfo: [NSLocalizedDescriptionKey: "session daemon returned an invalid LIST response"]
-            )
-        }
-        return data == Data("[]".utf8)
-    }
-
-    private static func sessiondHelperPath() throws -> String {
-        if let bundled = bundledSessiondAppURL() {
-            return try stageSessiondApp(bundled)
-        }
-
-        throw NSError(
-            domain: NSPOSIXErrorDomain,
-            code: Int(ENOENT),
-            userInfo: [NSLocalizedDescriptionKey: "portal-sessiond helper was not found"]
-        )
-    }
-
-    private static func bundledSessiondAppURL() -> URL? {
-        let name = "Portal Session Helper.app"
-        let executableDirectory = URL(fileURLWithPath: CommandLine.arguments[0])
-            .standardizedFileURL
-            .deletingLastPathComponent()
-        var candidates = [
-            Bundle.main.bundleURL
-                .appendingPathComponent("Contents", isDirectory: true)
-                .appendingPathComponent("Helpers", isDirectory: true)
-                .appendingPathComponent(name, isDirectory: true)
-        ]
-        if executableDirectory.lastPathComponent == "MacOS" {
-            candidates.append(
-                executableDirectory.deletingLastPathComponent()
-                    .appendingPathComponent("Helpers", isDirectory: true)
-                    .appendingPathComponent(name, isDirectory: true)
-            )
-        } else if executableDirectory.lastPathComponent == "Helpers" {
-            candidates.append(executableDirectory.appendingPathComponent(name, isDirectory: true))
-        }
-        return candidates.first { url in
-            var isDirectory: ObjCBool = false
-            return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory)
-                && isDirectory.boolValue
-        }
-    }
-
-    private static func stageSessiondApp(_ source: URL) throws -> String {
-        let codeHash = try verifiedCodeHash(of: source)
-        let fileManager = FileManager.default
-        let base = fileManager.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/RexPortal/Terminal/helpers/sessiond", isDirectory: true)
-        try fileManager.createDirectory(at: base, withIntermediateDirectories: true)
-        try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: base.path)
-
-        let destinationDirectory = base.appendingPathComponent(codeHash, isDirectory: true)
-        let destination = destinationDirectory
-            .appendingPathComponent("Portal Session Helper.app", isDirectory: true)
-        if fileManager.fileExists(atPath: destination.path) {
-            guard try verifiedCodeHash(of: destination) == codeHash else {
-                throw stagedHelperIdentityError()
-            }
-            return sessiondExecutable(in: destination).path
-        }
-
-        let temporaryDirectory = base
-            .appendingPathComponent(".\(UUID().uuidString).staging", isDirectory: true)
-        let temporaryApp = temporaryDirectory
-            .appendingPathComponent("Portal Session Helper.app", isDirectory: true)
-        do {
-            try fileManager.createDirectory(at: temporaryDirectory, withIntermediateDirectories: false)
-            try fileManager.setAttributes(
-                [.posixPermissions: 0o700],
-                ofItemAtPath: temporaryDirectory.path
-            )
-            try fileManager.copyItem(at: source, to: temporaryApp)
-            guard try verifiedCodeHash(of: temporaryApp) == codeHash else {
-                throw stagedHelperIdentityError()
-            }
-            do {
-                try fileManager.moveItem(at: temporaryDirectory, to: destinationDirectory)
-            } catch where fileManager.fileExists(atPath: destination.path) {
-                try fileManager.removeItem(at: temporaryDirectory)
-                guard try verifiedCodeHash(of: destination) == codeHash else {
-                    throw stagedHelperIdentityError()
-                }
-            }
-        } catch {
-            try? fileManager.removeItem(at: temporaryDirectory)
-            throw error
-        }
-        return sessiondExecutable(in: destination).path
-    }
-
-    private static func sessiondExecutable(in app: URL) -> URL {
-        app.appendingPathComponent("Contents/MacOS/portal-sessiond", isDirectory: false)
-    }
-
-    private static func verifiedCodeHash(of app: URL) throws -> String {
-        var staticCode: SecStaticCode?
-        var status = SecStaticCodeCreateWithPath(app as CFURL, [], &staticCode)
-        guard status == errSecSuccess, let staticCode else {
-            throw securityError("load session helper signature", status: status)
-        }
-        let requirement = try codeRequirement(currentDaemonRequirement)
-        let validationFlags = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSStrictValidate)
-        status = SecStaticCodeCheckValidity(staticCode, validationFlags, requirement)
-        guard status == errSecSuccess else {
-            throw securityError("validate session helper signature", status: status)
-        }
-
-        var signingInformation: CFDictionary?
-        status = SecCodeCopySigningInformation(
-            staticCode,
-            SecCSFlags(rawValue: kSecCSSigningInformation),
-            &signingInformation
-        )
-        guard status == errSecSuccess,
-              let information = signingInformation as? [CFString: Any],
-              let data = information[kSecCodeInfoUnique] as? Data,
-              !data.isEmpty else {
-            if status != errSecSuccess {
-                throw securityError("read session helper code hash", status: status)
-            }
-            throw stagedHelperIdentityError()
-        }
-        return data.map { String(format: "%02x", $0) }.joined()
-    }
-
-    private static func codeRequirement(_ text: String) throws -> SecRequirement {
-        var requirement: SecRequirement?
-        let status = SecRequirementCreateWithString(text as CFString, [], &requirement)
-        guard status == errSecSuccess, let requirement else {
-            throw securityError("create code-signing requirement", status: status)
-        }
-        return requirement
-    }
-
-    private static func securityError(_ operation: String, status: OSStatus) -> NSError {
-        let detail = SecCopyErrorMessageString(status, nil) as String? ?? "OSStatus \(status)"
-        return NSError(
-            domain: NSOSStatusErrorDomain,
-            code: Int(status),
-            userInfo: [NSLocalizedDescriptionKey: "\(operation) failed: \(detail)"]
-        )
-    }
-
-    private static func stagedHelperIdentityError() -> NSError {
-        NSError(
-            domain: NSOSStatusErrorDomain,
-            code: Int(errSecCSBadObjectFormat),
-            userInfo: [NSLocalizedDescriptionKey: "staged session helper identity changed"]
-        )
-    }
-
     private static func sshHostRecord(id: String) throws -> SSHHostRecord {
         let stored = loadSSHHosts()
         if let host = stored.hosts.first(where: { $0.id == id }) {
@@ -1361,36 +420,5 @@ final class PtySession {
             .replacingOccurrences(of: "`", with: "\\`")
     }
 
-    private static func socketPath() -> String {
-        if let override = ProcessInfo.processInfo.environment["REX_PORTAL_SESSIOND_SOCKET"],
-           !override.isEmpty {
-            return override
-        }
-        let applicationSupportName = "RexPortal/Terminal"
-        return FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library", isDirectory: true)
-            .appendingPathComponent("Application Support", isDirectory: true)
-            .appendingPathComponent(applicationSupportName, isDirectory: true)
-            .appendingPathComponent("runtime", isDirectory: true)
-            .appendingPathComponent("sessiond.sock", isDirectory: false)
-            .path
-    }
-
-    private static func posixError(_ operation: String) -> NSError {
-        NSError(
-            domain: NSPOSIXErrorDomain,
-            code: Int(errno),
-            userInfo: [NSLocalizedDescriptionKey: "\(operation) failed: \(String(cString: strerror(errno)))"]
-        )
-    }
 }
-
-
-private extension String {
-    func removingPrefix(_ prefix: String) -> String? {
-        guard hasPrefix(prefix) else { return nil }
-        return String(dropFirst(prefix.count))
-    }
-}
-
 #endif

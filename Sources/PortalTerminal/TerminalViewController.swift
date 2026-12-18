@@ -5574,6 +5574,7 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
         if activates {
             activateTab(tab.id, persists: persists)
         }
+        tab.wasCreatedInThisController = !isExistingSession
         startShell(for: tab, workingDirectory: directoryURL, shellPath: shellPath)
         if showsSessionPicker {
             configureSessionPicker(for: tab)
@@ -6384,21 +6385,8 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
                 FileManager.default.isExecutableFile(atPath: $0) ? $0 : nil
             } ?? "/bin/zsh")
 
-        var env: [String: String] = isRemoteSession
-            ? [:]
-            : Self.inheritedShellEnvironment(ProcessInfo.processInfo.environment)
         let bundleIdentifier = Bundle.main.bundleIdentifier ?? "dev.mxcl.rex-portal"
         let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-        env["TERM"] = "xterm-256color"
-        env["TERM_PROGRAM"] = "Portal"
-        env["TERM_PROGRAM_VERSION"] = appVersion
-        env["LC_TERMINAL"] = "Portal"
-        env["LC_TERMINAL_VERSION"] = appVersion
-        env["__CFBundleIdentifier"] = bundleIdentifier
-        env["PORTAL"] = "1"
-        env["PROMPT"] = ""
-        env["RPROMPT"] = ""
-
         let initScript = """
             export PORTAL=1
             export TERM=xterm-256color
@@ -6412,7 +6400,7 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
             \(PortalCommandEnvelope.inputSetupScript)
             PROMPT=''
             RPROMPT=''
-            setopt no_prompt_cr 2>/dev/null || true
+            unsetopt prompt_cr prompt_sp 2>/dev/null || true
             printf '\\033]133;R;%s\\a' "$(pwd | base64)"
 
             """
@@ -6428,11 +6416,11 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
             self.setCommandBarStatusText("Starting shell...", in: tab)
             tab.commandLifecycle.apply(.beginShellInitialization)
             tab.pendingShellInitialization = initScript
-            tab.session.write(PortalCommandEnvelope.shellBootstrapScript, suppressEcho: true)
+            tab.session.writeEnvelope(PortalCommandEnvelope.shellBootstrapScript)
         }
 
         let startedSessionRef = tab.sessionRef
-        tab.session.start(shellPath: shell, environment: env, workingDirectory: workingDirectory) { [weak self, weak tab] result in
+        tab.session.start(shellPath: shell, create: tab.wasCreatedInThisController, workingDirectory: workingDirectory) { [weak self, weak tab] result in
             guard let self, let tab, tab.sessionRef == startedSessionRef else { return }
             switch result {
             case .success:
@@ -6961,7 +6949,7 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
             for: command,
             exitsShellAfterCompletion: exitsShellAfterCompletion
         )
-        tab.session.write(script, suppressEcho: true)
+        tab.session.writeEnvelope(script)
         focusInput(for: tab)
     }
 
@@ -7104,7 +7092,7 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
         case .shellReady(let cwd):
             if let script = tab.pendingShellInitialization {
                 tab.pendingShellInitialization = nil
-                tab.session.write(script, suppressEcho: true)
+                tab.session.writeEnvelope(script)
                 return
             }
             tab.commandLifecycle.apply(.shellReady(cwd: cwd))

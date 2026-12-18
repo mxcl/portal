@@ -544,33 +544,6 @@ struct TerminalIntegrationTests {
         #expect(explicitColors[0] == explicitColors[1])
     }
 
-    @Test func processExitDrainsOutput() async throws {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", "printf 'READY 0\\nEXIT 0\\n'"]
-        let queue = DispatchQueue(label: "terminal-exit-test")
-        let transport = ProcessSessionTransport(queue: queue, process: process, write: { _, _ in })
-        let output = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<String, Error>) in
-            queue.async {
-                var output = ""
-                transport.onText = { output += $0 }
-                transport.onExit = { _ in continuation.resume(returning: output) }
-                do { try transport.start() }
-                catch { continuation.resume(throwing: error) }
-            }
-        }
-        transport.close(terminate: false)
-        #expect(output == "READY 0\nEXIT 0\n")
-    }
-
-    @Test func reconnectNeverStartsAnotherShell() {
-        let current = PtySession.reattachCommand(version: 2, clientID: "client", sessionID: "session")
-        #expect(SessionWireProtocol.encode(current) == "JOIN2 2 mac Y2xpZW50 c2Vzc2lvbg==")
-        let previous = SessionWireProtocol.encode(PtySession.reattachCommand(version: 1, clientID: "client", sessionID: "session"))
-        let fields = previous.split(separator: " ")
-        #expect(String(data: Data(base64Encoded: String(fields[3]))!, encoding: .utf8) == "/usr/bin/false")
-    }
-
     @Test func historyRetainsMarkersAcrossChunkSplits() {
         let stream = "before\u{1B}]133;C;ZWNobyBoaQ==\u{7}hi\n\u{1B}]133;D;0\u{7}"
         for split in 0...stream.count {

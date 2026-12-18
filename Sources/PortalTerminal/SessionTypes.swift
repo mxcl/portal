@@ -79,7 +79,7 @@ struct SessionRef: Codable, Hashable, Sendable {
     }
 }
 
-struct SessionMetadata: Decodable, Sendable {
+struct SessionMetadata: Codable, Sendable {
     var sessionID: String
     var title: String
     var cwd: String

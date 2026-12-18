@@ -12,15 +12,15 @@ struct RexTranscript {
 
     init(id: String) {
         prefix = "~RP" + id.replacingOccurrences(of: "-", with: "") + ":"
-        records = try! NSRegularExpression(pattern: "(?:^|\\r?\\n)" +
-            NSRegularExpression.escapedPattern(for: prefix) + "([RCPID];[A-Za-z0-9+/=\\-]*)~")
+        records = try! NSRegularExpression(pattern: "(?:^|\\r?\\n)(?:\\x1b\\[[0-9;:]*m)*" +
+            NSRegularExpression.escapedPattern(for: prefix) + "([RCPID];[A-Za-z0-9+/=\\-]*)~(?:\\x1b\\[[0-9;:]*m)*")
     }
 
     func envelope(_ script: String) -> String {
         var text = script
         for format in ["R;", "R;%s", "C;%s", "P;%s", "I;%s", "D;%s"] {
             text = text.replacingOccurrences(of: "printf '\\033]133;\(format)\\a'",
-                                             with: "printf '\\n\(prefix)\(format)~\\n'")
+                                             with: "printf '\\033[0m\\n\(prefix)\(format)~\\n'")
         }
         return text
     }

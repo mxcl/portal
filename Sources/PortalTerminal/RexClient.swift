@@ -50,10 +50,24 @@ struct RexBinding: Codable {
         }
     }
 
+    func blocks() throws -> [String] {
+        struct Inventory: Decodable {
+            struct Item: Decodable { let block_id: String }
+            let blocks: [Item]
+        }
+        let response = try RexClient.run(["api", "call", "-s", session, "session.list_blocks"])
+        return try JSONDecoder().decode(Inventory.self, from: response).blocks.map(\.block_id)
+    }
+
     func close() throws {
         // A user can add other panes to the session in Rex. Close only our pane.
-        _ = try RexClient.run(["block", "close", block])
+        if try blocks().contains(block) {
+            _ = try RexClient.run(["block", "close", block])
+        }
         forget()
+        if (try? blocks().isEmpty) == true {
+            _ = try RexClient.run(["kill", session])
+        }
     }
 }
 

@@ -77,7 +77,7 @@ public final class TerminalWorkspace: ObservableObject {
                 frame: NSStringFromRect(window.frame))
         }
         do {
-            defaults.set(try JSONEncoder().encode(saved), forKey: "standaloneTerminalWindows")
+            defaults.set(try JSONEncoder().encode(saved), forKey: "rexTerminalWindows")
         } catch {
             NSLog("Failed to save terminal windows: \(error)")
         }
@@ -85,7 +85,7 @@ public final class TerminalWorkspace: ObservableObject {
 
     @discardableResult
     public func restoreWindows(hosts: [TerminalHost], defaults: UserDefaults = .standard) -> Bool {
-        guard let data = defaults.data(forKey: "standaloneTerminalWindows") else { return false }
+        guard let data = defaults.data(forKey: "rexTerminalWindows") else { return false }
         do {
             let saved = try JSONDecoder().decode([SavedWindow].self, from: data)
             var restored = false

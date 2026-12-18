@@ -121,7 +121,9 @@ final class PtySession {
             timer?.schedule(deadline: .now() + (idle < 1 ? 0.035 : idle < 5 ? 0.15 : 1.0))
         } catch {
             disconnect()
-            if let live = try? RexClient.sessionIDs(), !live.contains(binding.session) {
+            if let live = try? RexClient.sessionIDs(),
+               !live.contains(binding.session) || (try? binding.blocks().contains(binding.block)) == false {
+                if live.contains(binding.session) { try? binding.close() }
                 binding.forget()
                 finish()
                 DispatchQueue.main.async { [weak self] in self?.onExit?(-1) }
@@ -218,11 +220,10 @@ final class PtySession {
     }
 
     private static func makeLocalBridgeProcess() throws -> Process? {
-        guard let path = SessionWireProtocol.localBridgeCandidates(
-            forExecutable: CommandLine.arguments[0]
-        ).first(where: FileManager.default.isExecutableFile(atPath:)) else { return nil }
+        let url = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/portal-completions")
+        guard FileManager.default.isExecutableFile(atPath: url.path) else { return nil }
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: path)
+        process.executableURL = url
         return process
     }
 
@@ -251,7 +252,7 @@ final class PtySession {
             throw NSError(
                 domain: NSPOSIXErrorDomain,
                 code: Int(ENOENT),
-                userInfo: [NSLocalizedDescriptionKey: "Portal terminal bridge was not found"]
+                userInfo: [NSLocalizedDescriptionKey: "Completion helper was not found"]
             )
         }
         process.arguments = arguments

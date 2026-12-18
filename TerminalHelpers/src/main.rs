@@ -2,11 +2,9 @@ use std::collections::{HashMap, HashSet};
 use std::env;
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::Shutdown;
+use std::io::{self, Read, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::io::AsRawFd;
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
@@ -14,31 +12,19 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-#[path = "../macos_peer.rs"]
-mod macos_peer;
-
-#[path = "../runtime.rs"]
-mod runtime;
-use runtime::socket_path;
-
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn main() -> io::Result<()> {
     let mut args = env::args().skip(1);
     match args.next().as_deref() {
         Some("--version") | Some("version") => {
-            println!("portal-session-bridge {VERSION}");
-            Ok(())
-        }
-        Some("--socket-path") => {
-            println!("{}", socket_path()?.display());
+            println!("portal-completions {VERSION}");
             Ok(())
         }
         Some("--capabilities") => {
             println!("completion-v1");
             println!("history-v1");
             println!("git-status-v1");
-            println!("{}", session_protocol_capability()?);
             Ok(())
         }
         Some("complete-path") => complete_path_stdio(),
@@ -50,12 +36,12 @@ fn main() -> io::Result<()> {
         Some("git-status") => git_status_stdio(),
         Some(arg) => {
             eprintln!(
-                "usage: portal-session-bridge [--version|--socket-path|--capabilities|complete-path|complete-commands|run-generator|history-query|history-record|history-clear|git-status]"
+                "usage: portal-completions [--version|--capabilities|complete-path|complete-commands|run-generator|history-query|history-record|history-clear|git-status]"
             );
             eprintln!("unexpected argument: {arg}");
             std::process::exit(64);
         }
-        None => run_bridge(),
+        None => Err(io::Error::new(io::ErrorKind::InvalidInput, "missing completion command")),
     }
 }
 
@@ -653,7 +639,7 @@ fn run_generator(request: &GeneratorRequest) -> GeneratorOutput {
         if !stderr.is_empty() {
             stderr.push('\n');
         }
-        stderr.push_str("portal-session-bridge: generator timed out");
+        stderr.push_str("portal-completions: generator timed out");
     }
 
     GeneratorOutput {
@@ -958,330 +944,6 @@ fn invalid_input(error: serde_json::Error) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, error)
 }
 
-fn run_bridge() -> io::Result<()> {
-    ensure_daemon_is_running()?;
-    let stream = connect_to_daemon()?;
-    proxy_stdio(stream)
-}
-
-fn proxy_stdio(stream: UnixStream) -> io::Result<()> {
-    let mut input_stream = stream.try_clone()?;
-    let output_stream = stream;
-
-    let input_thread = thread::spawn(move || {
-        let mut stdin = io::stdin().lock();
-        let result = io::copy(&mut stdin, &mut input_stream);
-        let _ = input_stream.shutdown(Shutdown::Write);
-        result.map(|_| ())
-    });
-
-    let output_thread = thread::spawn(move || {
-        let mut output_stream = output_stream;
-        let mut stdout = io::stdout().lock();
-        // Flush each socket read: terminal replies must not wait for another frame.
-        // Explicit writes also avoid Linux splice forwarding fragmented socket writes
-        // as separate pipe buffers.
-        let mut buffer = [0_u8; 8192];
-        loop {
-            let count = match output_stream.read(&mut buffer) {
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                result => result?,
-            };
-            if count == 0 {
-                return Ok(());
-            }
-            stdout.write_all(&buffer[..count])?;
-            stdout.flush()?;
-        }
-    });
-
-    let input_result = join_io_thread(input_thread);
-    let output_result = join_io_thread(output_thread);
-    tolerate_broken_pipe(input_result)?;
-    output_result
-}
-
-fn join_io_thread(thread: thread::JoinHandle<io::Result<()>>) -> io::Result<()> {
-    match thread.join() {
-        Ok(result) => result,
-        Err(_) => Err(io::Error::other("bridge proxy thread panicked")),
-    }
-}
-
-fn tolerate_broken_pipe(result: io::Result<()>) -> io::Result<()> {
-    match result {
-        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
-        result => result,
-    }
-}
-
-fn ensure_daemon_is_running() -> io::Result<()> {
-    let socket_path = socket_path()?;
-    let require_existing = env::var_os("REX_PORTAL_SESSIOND_REQUIRE_EXISTING")
-        .is_some();
-    ensure_daemon_is_running_at(&socket_path, require_existing)
-}
-
-fn ensure_daemon_is_running_at(socket_path: &Path, require_existing: bool) -> io::Result<()> {
-    match daemon_inventory_is_empty_at(socket_path) {
-        Ok(_) => return Ok(()),
-        Err(error) if connect_to_daemon_at(socket_path).is_ok() => return Err(error),
-        Err(_) => {}
-    }
-
-    if require_existing {
-        return Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            format!("no existing session daemon at {}", socket_path.display()),
-        ));
-    }
-
-    let daemon = sessiond_path()?;
-    if let Some(parent) = socket_path.parent() {
-        fs::create_dir_all(parent)?;
-        fs::set_permissions(parent, fs::Permissions::from_mode(0o700))?;
-    }
-    Command::new(daemon)
-        .arg("serve")
-        .env("REX_PORTAL_SESSIOND_SOCKET", socket_path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
-
-    let deadline = Instant::now() + Duration::from_secs(2);
-    let mut last_error = None;
-    while Instant::now() < deadline {
-        match daemon_inventory_is_empty_at(socket_path) {
-            Ok(_) => {
-                return Ok(());
-            }
-            Err(error) => {
-                last_error = Some(error);
-                thread::sleep(Duration::from_millis(50));
-            }
-        }
-    }
-
-    Err(last_error.unwrap_or_else(|| io::Error::other("could not connect to portal-sessiond")))
-}
-
-fn daemon_inventory_is_empty_at(socket_path: &Path) -> io::Result<bool> {
-    let mut stream = connect_to_daemon_at(socket_path)?;
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
-    let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
-    stream.write_all(b"LIST\n")?;
-    stream.flush()?;
-
-    let mut reader = BufReader::new(stream);
-    let mut line = String::new();
-    let count = reader.read_line(&mut line)?;
-    if count > 0 && line.starts_with("SESSIONS ") {
-        return Ok(line.trim_end() == "SESSIONS W10=");
-    }
-
-    Err(daemon_inventory_error())
-}
-
-fn daemon_protocol_versions() -> io::Result<Vec<u16>> {
-    let mut stream = connect_to_daemon()?;
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
-    let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
-    stream.write_all(b"PROTOCOLS\n")?;
-    stream.flush()?;
-
-    let mut line = String::new();
-    BufReader::new(stream).read_line(&mut line)?;
-    parse_supported_protocols(&line).ok_or_else(|| io::Error::other("legacy session daemon"))
-}
-
-fn session_protocol_capability() -> io::Result<String> {
-    ensure_daemon_is_running()?;
-    let versions = daemon_protocol_versions().unwrap_or_else(|_| vec![1]);
-    Ok(format!(
-        "session-wire={}",
-        versions
-            .iter()
-            .map(u16::to_string)
-            .collect::<Vec<_>>()
-            .join(",")
-    ))
-}
-
-fn parse_supported_protocols(line: &str) -> Option<Vec<u16>> {
-    let versions = line
-        .trim_end()
-        .strip_prefix("PROTOCOLS ")?
-        .split_whitespace()
-        .map(str::parse)
-        .collect::<Result<Vec<u16>, _>>()
-        .ok()?;
-    (!versions.is_empty()).then_some(versions)
-}
-
-fn daemon_inventory_error() -> io::Error {
-    let base = "portal-sessiond accepted a connection but did not answer LIST";
-    #[cfg(target_os = "macos")]
-    if let Some(diagnostic) = bridge_signature_diagnostic() {
-        return io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            format!("{base}. {diagnostic}"),
-        );
-    }
-    io::Error::other(base)
-}
-
-#[cfg(target_os = "macos")]
-fn bridge_signature_diagnostic() -> Option<String> {
-    let path = env::current_exe().ok()?;
-    let output = Command::new("/usr/bin/codesign")
-        .args(["-dv", "--verbose=4"])
-        .arg(&path)
-        .output()
-        .ok()?;
-    let text = String::from_utf8_lossy(&output.stderr);
-    if !output.status.success()
-        || text.contains("Signature=adhoc")
-        || text.contains("TeamIdentifier=not set")
-    {
-        return Some(format!(
-            "The remote bridge at {} is not Developer ID signed, so the daemon rejected it. Reinstall or re-enroll the signed Portal helpers on this host, then verify with: codesign -dv --verbose=4 {}",
-            path.display(),
-            path.display()
-        ));
-    }
-    Some(format!(
-        "This usually means the daemon rejected the bridge during peer validation. Verify the remote bridge and daemon are signed Portal helpers: codesign -dv --verbose=4 {}",
-        path.display()
-    ))
-}
-
-fn connect_to_daemon() -> io::Result<UnixStream> {
-    connect_to_daemon_at(&socket_path()?)
-}
-
-fn connect_to_daemon_at(socket_path: &Path) -> io::Result<UnixStream> {
-    let stream = UnixStream::connect(socket_path)?;
-    macos_peer::validate_server(&stream)?;
-    Ok(stream)
-}
-
-fn sessiond_path() -> io::Result<PathBuf> {
-    if let Some(path) = env::var_os("REX_PORTAL_SESSIOND")
-    {
-        let path = PathBuf::from(path);
-        if is_executable(&path) {
-            return Ok(path);
-        }
-    }
-
-    if let Ok(current_exe) = env::current_exe()
-        && let Some(dir) = current_exe.parent()
-    {
-        let bundled = dir.join("Portal Session Helper.app/Contents/MacOS/portal-sessiond");
-        if is_executable(&bundled) {
-            #[cfg(target_os = "macos")]
-            return stage_sessiond_app(&dir.join("Portal Session Helper.app"));
-            #[cfg(not(target_os = "macos"))]
-            return Ok(bundled);
-        }
-        let sibling = dir.join("portal-sessiond");
-        if is_executable(&sibling) {
-            return Ok(sibling);
-        }
-    }
-
-    if let Some(path) = find_on_path("portal-sessiond") {
-        return Ok(path);
-    }
-
-    Err(io::Error::new(
-        io::ErrorKind::NotFound,
-        "portal-sessiond was not found next to the bridge or on PATH",
-    ))
-}
-
-// Keep the signed bundle alive independently of /Applications replacements.
-#[cfg(target_os = "macos")]
-fn stage_sessiond_app(source: &Path) -> io::Result<PathBuf> {
-    fn identity(app: &Path) -> io::Result<String> {
-        let verification = Command::new("/usr/bin/codesign")
-            .args(["--verify", "--strict", "-R"])
-            .arg(format!("={}", macos_peer::SERVER_REQUIREMENT))
-            .arg(app)
-            .output()?;
-        if !verification.status.success() {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                String::from_utf8_lossy(&verification.stderr).into_owned(),
-            ));
-        }
-        let details = Command::new("/usr/bin/codesign")
-            .args(["-d", "--verbose=4"])
-            .arg(app)
-            .output()?;
-        String::from_utf8_lossy(&details.stderr)
-            .lines()
-            .find_map(|line| line.strip_prefix("CDHash="))
-            .filter(|hash| hash.len() == 40 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
-            .map(str::to_owned)
-            .ok_or_else(|| io::Error::other("missing session helper code identity"))
-    }
-    let hash = identity(source)?;
-    let base = socket_path()?
-        .parent()
-        .ok_or_else(|| io::Error::other("invalid socket path"))?
-        .join("helpers");
-    fs::create_dir_all(&base)?;
-    fs::set_permissions(&base, fs::Permissions::from_mode(0o700))?;
-    let destination = base.join(&hash);
-    let name = "Portal Session Helper.app";
-    let app = destination.join(name);
-    if !app.exists() {
-        let temporary = base.join(format!(
-            ".{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos()
-        ));
-        fs::create_dir(&temporary)?;
-        fs::set_permissions(&temporary, fs::Permissions::from_mode(0o700))?;
-        let result = (|| {
-            let copied = Command::new("/usr/bin/ditto")
-                .arg(source)
-                .arg(temporary.join(name))
-                .status()?;
-            if !copied.success() || identity(&temporary.join(name))? != hash {
-                return Err(io::Error::other("session helper copy failed validation"));
-            }
-            if let Err(error) = fs::rename(&temporary, &destination) {
-                if !app.exists() {
-                    return Err(error);
-                }
-            }
-            Ok(())
-        })();
-        let _ = fs::remove_dir_all(&temporary);
-        result?;
-    }
-    if identity(&app)? != hash {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "cached session helper identity changed",
-        ));
-    }
-    Ok(app.join("Contents/MacOS/portal-sessiond"))
-}
-
-fn find_on_path(name: &str) -> Option<PathBuf> {
-    let paths = env::var_os("PATH")?;
-    env::split_paths(&paths)
-        .map(|dir| dir.join(name))
-        .find(|path| is_executable(path))
-}
-
 fn is_executable(path: &Path) -> bool {
     fs::metadata(path)
         .map(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
@@ -1304,7 +966,7 @@ mod tests {
                 .expect("clock should be valid")
                 .as_nanos();
             let path = env::temp_dir().join(format!(
-                "portal-session-bridge-{name}-{}-{unique}",
+                "portal-completions-{name}-{}-{unique}",
                 std::process::id()
             ));
             fs::create_dir_all(&path).expect("temp dir should be created");
@@ -1325,29 +987,6 @@ mod tests {
             .collect::<Vec<_>>();
         names.sort();
         names
-    }
-
-    #[test]
-    fn session_protocol_capability_parses_daemon_versions() {
-        assert_eq!(
-            parse_supported_protocols("PROTOCOLS 1 2\n"),
-            Some(vec![1, 2])
-        );
-        assert_eq!(parse_supported_protocols(""), None);
-        assert_eq!(parse_supported_protocols("PROTOCOLS nope"), None);
-    }
-
-    #[test]
-    fn require_existing_daemon_does_not_create_a_missing_namespace() {
-        let temp = TempDir::new("require-existing");
-        let namespace = temp.path.join("legacy-runtime");
-        let socket = namespace.join("sessiond.sock");
-
-        let error = ensure_daemon_is_running_at(&socket, true)
-            .expect_err("a missing required daemon should fail");
-
-        assert_eq!(error.kind(), io::ErrorKind::NotFound);
-        assert!(!namespace.exists());
     }
 
     fn git(temp: &TempDir, arguments: &[&str]) {

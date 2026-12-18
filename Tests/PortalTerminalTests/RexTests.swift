@@ -5,7 +5,7 @@ import Testing
 @Suite struct RexTests {
     @Test func restoreBoundaries() {
         var parser = RexTranscript(id: "abc")
-        let ready = "prompt\r\n~RPabc:R;~"
+        let ready = "prompt\r\n\u{1b}[0m\u{1b}[38;5;86m~RPabc:R;~\u{1b}[0m"
         #expect(parser.update(ready, isAlternate: false) == "\u{1b}]133;R;\u{7}")
         let output = ready + "\r\n\r\n~RPabc:C;ZWNobyBoaQ==~\r\nhi"
         #expect(parser.update(output, isAlternate: false) == "\u{1b}]133;C;ZWNobyBoaQ==\u{7}hi")

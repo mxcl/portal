@@ -263,7 +263,7 @@ struct TerminalIntegrationTests {
         closed.close()
         first.tabGroup?.selectedWindow = first
         workspace.saveWindows(defaults: defaults)
-        let data = try #require(defaults.data(forKey: "standaloneTerminalWindows"))
+        let data = try #require(defaults.data(forKey: "rexTerminalWindows"))
         let saved = try JSONDecoder().decode([TerminalWorkspace.SavedWindow].self, from: data)
         #expect(saved.count == 1)
         #expect(saved.first?.tabs.count == 2)
@@ -320,7 +320,7 @@ struct TerminalIntegrationTests {
 
     @Test @MainActor func initialReopenRestoresSavedTabs() async throws {
         let application = NSApplication.shared
-        let key = "standaloneTerminalWindows"
+        let key = "rexTerminalWindows"
         let previous = UserDefaults.standard.object(forKey: key)
         defer {
             UserDefaults.standard.set(previous, forKey: key)

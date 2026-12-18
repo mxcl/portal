@@ -2,8 +2,17 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PORTAL_SIGNING_IDENTITY="${PORTAL_SIGNING_IDENTITY:-Developer ID Application: Max Howell (ZU76A67LGU)}"
-swift build --product PortalTerminalApp
-bin=$(swift build --show-bin-path)
+configuration=${1:-debug}
+case "$configuration" in
+  debug) timestamp=--timestamp=none ;;
+  release)
+    [[ "$PORTAL_SIGNING_IDENTITY" == "Developer ID Application: "* ]] || { echo "Developer ID required" >&2; exit 1; }
+    timestamp=--timestamp
+    ;;
+  *) echo "usage: $0 [debug|release]" >&2; exit 2 ;;
+esac
+swift build -c "$configuration" --product PortalTerminalApp
+bin=$(swift build -c "$configuration" --show-bin-path)
 stage=$(mktemp -d "$PWD/.build/stage.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 app="$stage/Rex Portal.app"
@@ -16,15 +25,24 @@ cp -R "$bin/RexPortal_PortalTerminal.bundle" app/session-icon.png "$resources/"
 cargo build --release --locked --manifest-path TerminalHelpers/Cargo.toml
 mkdir -p "$contents/Helpers"
 cp TerminalHelpers/target/release/{portal-completions,portal-rex-stream} "$contents/Helpers/"
+if [[ "$configuration" == release ]]; then
+  scripts/fetch-terminal-completions.sh >/dev/null
+fi
 scripts/bundle-terminal-completions.sh "$resources"
+cp LICENSE "$resources/Portal-LICENSE"
+cp Sources/PortalTerminal/PROVENANCE.md "$resources/"
+python3 scripts/bundle-notices.py "$resources/Rust-Licenses.txt"
 xcrun actool app/terminal/AppIcon.icon --compile "$resources" --platform macosx \
   --target-device mac --minimum-deployment-target 26.0 --app-icon AppIcon \
   --include-all-app-icons --enable-on-demand-resources NO \
   --output-partial-info-plist "$stage/icon.plist"
 for bundle in "$contents/Helpers/"* "$app"; do
-  codesign --force --sign "$PORTAL_SIGNING_IDENTITY" --options runtime --timestamp=none "$bundle"
+  codesign --force --sign "$PORTAL_SIGNING_IDENTITY" --options runtime "$timestamp" "$bundle"
 done
 codesign --verify --strict --deep "$app"
-rm -rf ".build/Rex Portal.app"
-mv "$app" .build/
-echo "$PWD/.build/Rex Portal.app"
+output="$PWD/.build"
+if [[ "$configuration" == release ]]; then output="$output/beta"; fi
+mkdir -p "$output"
+rm -rf "$output/Rex Portal.app"
+mv "$app" "$output/"
+echo "$output/Rex Portal.app"

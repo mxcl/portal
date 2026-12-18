@@ -186,7 +186,7 @@ final class PtySession {
     private let sessionRef: SessionRef
     private var wireSessionID: String { sessionRef.sessionID }
     private let clientID = UUID().uuidString
-    private let queue = DispatchQueue(label: "dev.mxcl.portal.session-client")
+    private let queue = DispatchQueue(label: "dev.mxcl.rex-portal.session-client")
     private var transport: (any SessionTransport)?
     var onConnectionChange: ((Bool) -> Void)?
     private var hasAttached = false
@@ -208,7 +208,7 @@ final class PtySession {
         certificate 1[field.1.2.840.113635.100.6.2.6] exists and \
         certificate leaf[field.1.2.840.113635.100.6.1.13] exists and \
         certificate leaf[subject.OU] = "ZU76A67LGU" and \
-        identifier "dev.mxcl.portal.sessiond"
+        identifier "dev.mxcl.rex-portal.sessiond"
         """
     private static let ignoreSIGPIPEOnce: Void = {
         _ = Darwin.signal(SIGPIPE, SIG_IGN)
@@ -825,7 +825,7 @@ final class PtySession {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: path)
         var environment = ProcessInfo.processInfo.environment
-        environment["PORTAL_SESSIOND"] = try sessiondHelperPath()
+        environment["REX_PORTAL_SESSIOND"] = try sessiondHelperPath()
         process.environment = environment
         return process
     }
@@ -1089,7 +1089,7 @@ final class PtySession {
         process.executableURL = URL(fileURLWithPath: helper)
         process.arguments = ["serve"]
         var env = ProcessInfo.processInfo.environment
-        env["PORTAL_SESSIOND_SOCKET"] = socketPath()
+        env["REX_PORTAL_SESSIOND_SOCKET"] = socketPath()
         process.environment = env
         try process.run()
 
@@ -1177,7 +1177,7 @@ final class PtySession {
         let codeHash = try verifiedCodeHash(of: source)
         let fileManager = FileManager.default
         let base = fileManager.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/Portal/Terminal/helpers/sessiond", isDirectory: true)
+            .appendingPathComponent("Library/Application Support/RexPortal/Terminal/helpers/sessiond", isDirectory: true)
         try fileManager.createDirectory(at: base, withIntermediateDirectories: true)
         try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: base.path)
 
@@ -1374,11 +1374,11 @@ final class PtySession {
     }
 
     private static func socketPath() -> String {
-        if let override = (ProcessInfo.processInfo.environment["PORTAL_SESSIOND_SOCKET"] ?? ProcessInfo.processInfo.environment["GITINUUM_SESSIOND_SOCKET"]),
+        if let override = ProcessInfo.processInfo.environment["REX_PORTAL_SESSIOND_SOCKET"],
            !override.isEmpty {
             return override
         }
-        let applicationSupportName = "Portal/Terminal"
+        let applicationSupportName = "RexPortal/Terminal"
         return FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library", isDirectory: true)
             .appendingPathComponent("Application Support", isDirectory: true)

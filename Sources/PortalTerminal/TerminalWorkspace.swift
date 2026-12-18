@@ -227,12 +227,12 @@ public final class TerminalWorkspace: ObservableObject {
         window.isReleasedWhenClosed = false
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
-        window.toolbar = NSToolbar(identifier: "dev.mxcl.portal.terminal.titlebar")
+        window.toolbar = NSToolbar(identifier: "dev.mxcl.rex-portal.terminal.titlebar")
         window.toolbarStyle = .unifiedCompact
         window.titlebarSeparatorStyle = .none
         // New Window must remain separate even when the system prefers tabs.
         // Explicit New Tab below opts into AppKit's native tab group.
-        window.tabbingIdentifier = "dev.mxcl.portal.terminal"
+        window.tabbingIdentifier = "dev.mxcl.rex-portal.terminal"
         window.tabbingMode = .disallowed
         window.contentViewController = controller
         window.contentMinSize = NSSize(width: 760, height: 480)
@@ -470,23 +470,14 @@ private struct EmbeddedTerminal: NSViewControllerRepresentable {
 public struct TerminalCommands: Commands {
     @ObservedObject private var workspace: TerminalWorkspace
     let enabled: Bool
-    let hosts: [TerminalHost]
-    let nextProjectTerminal: (() -> Void)?
     let newWindow: () -> Void
-    let newSSHWindow: (TerminalHost) -> Void
     let managesTabs: Bool
 
-    public init(workspace: TerminalWorkspace, enabled: Bool, hosts: [TerminalHost] = [],
-                managesTabs: Bool = false, newWindow: @escaping () -> Void,
-                newSSHWindow: @escaping (TerminalHost) -> Void,
-                nextProjectTerminal: (() -> Void)? = nil) {
+    public init(workspace: TerminalWorkspace, enabled: Bool, managesTabs: Bool, newWindow: @escaping () -> Void) {
         self.workspace = workspace
         self.enabled = enabled
-        self.hosts = hosts
         self.managesTabs = managesTabs
         self.newWindow = newWindow
-        self.newSSHWindow = newSSHWindow
-        self.nextProjectTerminal = nextProjectTerminal
     }
 
     private func performFind(_ action: Selector, fallback: NSTextFinder.Action) {
@@ -503,11 +494,6 @@ public struct TerminalCommands: Commands {
         CommandGroup(after: .newItem) {
             if managesTabs {
                 Button("New Terminal Window", action: newWindow).keyboardShortcut("n")
-                Menu("New Terminal Session") {
-                    ForEach(hosts, id: \.id) { host in
-                        Button(host.name) { newSSHWindow(host) }
-                    }
-                }.disabled(hosts.isEmpty)
                 Button("New Tab") { workspace.newTab() }
                     .keyboardShortcut("t").disabled(!workspace.standaloneFocused)
                 Button("Reopen Closed Tab") { workspace.reopenClosedTab() }
@@ -521,13 +507,6 @@ public struct TerminalCommands: Commands {
                     .keyboardShortcut("]", modifiers: [.command, .shift]).disabled(!workspace.standaloneFocused)
                 Button("Move Tab to New Window") { workspace.focusedWindow?.moveTabToNewWindow(nil) }
                     .disabled(!workspace.standaloneFocused)
-            }
-        }
-        CommandGroup(after: .toolbar) {
-            if let nextProjectTerminal {
-                Button("Next Project Terminal", action: nextProjectTerminal)
-                    .keyboardShortcut("t", modifiers: [.command, .option, .shift])
-
             }
         }
         CommandGroup(after: .pasteboard) {

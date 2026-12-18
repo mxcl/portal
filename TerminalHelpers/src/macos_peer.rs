@@ -18,11 +18,8 @@ const CLIENT_REQUIREMENT: &str = concat!(
     "certificate 1[field.1.2.840.113635.100.6.2.6] exists and ",
     "certificate leaf[field.1.2.840.113635.100.6.1.13] exists and ",
     "certificate leaf[subject.OU] = \"ZU76A67LGU\" and ",
-    "(identifier \"dev.mxcl.git-sync\" or ",
-    "identifier \"dev.mxcl.git-sync.session-bridge\" or ",
-    "identifier \"dev.mxcl.portal\" or ",
-    "identifier \"dev.mxcl.portal.terminal\" or ",
-    "identifier \"dev.mxcl.portal.session-bridge\")",
+    "(identifier \"dev.mxcl.rex-portal.terminal\" or ",
+    "identifier \"dev.mxcl.rex-portal.session-bridge\")",
 );
 
 #[cfg(target_os = "macos")]
@@ -31,7 +28,7 @@ pub(crate) const SERVER_REQUIREMENT: &str = concat!(
     "certificate 1[field.1.2.840.113635.100.6.2.6] exists and ",
     "certificate leaf[field.1.2.840.113635.100.6.1.13] exists and ",
     "certificate leaf[subject.OU] = \"ZU76A67LGU\" and ",
-    "(identifier \"dev.mxcl.portal.sessiond\" or identifier \"dev.mxcl.git-sync.sessiond\")",
+    "(identifier \"dev.mxcl.rex-portal.sessiond\")",
 );
 
 #[allow(dead_code)]
@@ -52,8 +49,7 @@ pub fn validate_server(stream: &UnixStream) -> io::Result<()> {
 
 fn validate_same_user(stream: &UnixStream) -> io::Result<()> {
     #[cfg(feature = "test-peer-validation-bypass")]
-    if std::env::var_os("PORTAL_SESSIOND_DISABLE_PEER_VALIDATION")
-        .or_else(|| std::env::var_os("GITINUUM_SESSIOND_DISABLE_PEER_VALIDATION"))
+    if std::env::var_os("REX_PORTAL_SESSIOND_DISABLE_PEER_VALIDATION")
         .is_some()
     {
         return Ok(());
@@ -108,8 +104,7 @@ fn validate_same_user(stream: &UnixStream) -> io::Result<()> {
 #[cfg(target_os = "macos")]
 fn validate_code(stream: &UnixStream, requirements: &[&str]) -> io::Result<()> {
     #[cfg(feature = "test-peer-validation-bypass")]
-    if std::env::var_os("PORTAL_SESSIOND_DISABLE_PEER_VALIDATION")
-        .or_else(|| std::env::var_os("GITINUUM_SESSIOND_DISABLE_PEER_VALIDATION"))
+    if std::env::var_os("REX_PORTAL_SESSIOND_DISABLE_PEER_VALIDATION")
         .is_some()
     {
         return Ok(());

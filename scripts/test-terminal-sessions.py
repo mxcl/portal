@@ -66,14 +66,14 @@ def main():
         bridge = Path(sys.argv[1]).resolve() / 'portal-session-bridge'
         daemon = bridge.with_name('portal-sessiond')
     with tempfile.TemporaryDirectory(prefix='terminal-session-', dir='/tmp') as temp:
-        environment = dict(os.environ, GITINUUM_SESSIOND_SOCKET=temp + '/s.sock',
-                           GITINUUM_SESSIOND_REQUIRE_EXISTING='1')
+        environment = dict(os.environ, REX_PORTAL_SESSIOND_SOCKET=temp + '/s.sock',
+                           REX_PORTAL_SESSIOND_REQUIRE_EXISTING='1')
         server = subprocess.Popen([str(daemon), 'serve'], env=environment,
                                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         clients = []
         try:
             for _ in range(100):
-                if Path(environment['GITINUUM_SESSIOND_SOCKET']).exists():
+                if Path(environment['REX_PORTAL_SESSIOND_SOCKET']).exists():
                     break
                 time.sleep(0.02)
             for version in (1, 2):

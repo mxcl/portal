@@ -438,13 +438,6 @@ struct TerminalIntegrationTests {
         picker.invalidate()
     }
 
-    @Test func sshWindowLaunchRoundTripsHostIdentity() {
-        let id = "host with spaces & symbols/東京"
-        #expect(TerminalLaunchRequest.hostID(from: TerminalLaunchRequest.url(hostID: id)) == id)
-        #expect(TerminalLaunchRequest.hostID(from: URL(string: "https://new-window?host=elsewhere")!) == nil)
-        #expect(TerminalLaunchRequest.hostID(from: URL(string: "portal-terminal://new-window?host=")!) == nil)
-    }
-
     @Test @MainActor func nativeTabsStartHiddenAndCanBeReopened() throws {
         let application = NSApplication.shared
         let workspace = TerminalWorkspace()
@@ -465,7 +458,7 @@ struct TerminalIntegrationTests {
         #expect(group.isTabBarVisible)
         let selected = try #require(group.selectedWindow)
         selected.title = "~"
-        first.title = "git-sync"
+        first.title = "other"
         selected.contentView?.superview?.layoutSubtreeIfNeeded()
         let strip = try #require(selected.titlebarAccessoryViewControllers.last)
         #expect(strip.layoutAttribute == .right)

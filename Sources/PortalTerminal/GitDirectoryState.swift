@@ -89,7 +89,7 @@ final class GitDirectoryStateProvider {
         guard let repository = repositoryLocation(containing: url.standardizedFileURL.path) else {
             return nil
         }
-        guard let output = gitOutput(
+        guard let output = Self.gitOutput(
             in: repository.worktreePath,
             arguments: [
                 "--no-optional-locks",
@@ -285,7 +285,7 @@ final class GitDirectoryStateProvider {
     }
 
     private func gitStatusOutput(in worktreePath: String) -> String? {
-        gitOutput(
+        Self.gitOutput(
             in: worktreePath,
             arguments: [
                 "--no-optional-locks",
@@ -298,7 +298,7 @@ final class GitDirectoryStateProvider {
     }
 
     private func gitDiffLineChanges(in worktreePath: String) -> LineChanges {
-        guard let output = gitOutput(
+        guard let output = Self.gitOutput(
             in: worktreePath,
             arguments: [
                 "--no-optional-locks",
@@ -313,7 +313,7 @@ final class GitDirectoryStateProvider {
         return parseNumstat(output)
     }
 
-    private func gitOutput(in worktreePath: String, arguments: [String]) -> String? {
+    static func gitOutput(in worktreePath: String, arguments: [String]) -> String? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = ["git", "-C", worktreePath] + arguments
@@ -324,7 +324,7 @@ final class GitDirectoryStateProvider {
 
         let outputPipe = Pipe()
         process.standardOutput = outputPipe
-        process.standardError = Pipe()
+        process.standardError = FileHandle.nullDevice
 
         do {
             try process.run()

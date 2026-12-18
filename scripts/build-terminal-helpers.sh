@@ -2,7 +2,7 @@
 set -eu
 repo_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 contents=${1:?usage: build-terminal-helpers.sh APP_CONTENTS}
-identity=${PORTAL_SIGNING_IDENTITY:-${GIT_SYNC_SIGNING_IDENTITY:-"Developer ID Application: Max Howell (ZU76A67LGU)"}}
+identity=${PORTAL_SIGNING_IDENTITY:-"Developer ID Application: Max Howell (ZU76A67LGU)"}
 cargo build --manifest-path "$repo_dir/TerminalHelpers/Cargo.toml" --release --locked
 helpers="$contents/Helpers"
 helper_app="$helpers/Portal Session Helper.app"
@@ -13,7 +13,7 @@ cat > "$helper_app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>dev.mxcl.portal.sessiond</string>
+<key>CFBundleIdentifier</key><string>dev.mxcl.rex-portal.sessiond</string>
 <key>CFBundleExecutable</key><string>portal-sessiond</string>
 <key>CFBundleDisplayName</key><string>Portal Session Helper</string>
 <key>CFBundleName</key><string>Portal Session Helper</string>
@@ -26,7 +26,6 @@ cat > "$helper_app/Contents/Info.plist" <<'PLIST'
 <key>LSMinimumSystemVersion</key><string>26.0</string>
 </dict></plist>
 PLIST
-# Live pre-rename daemons only trust the original bridge identifier.
-codesign --force --sign "$identity" --options runtime --timestamp \
-  --identifier dev.mxcl.git-sync.session-bridge "$helpers/portal-session-bridge"
+codesign --force --sign "$identity" --options runtime --timestamp=none \
+  --identifier dev.mxcl.rex-portal.session-bridge "$helpers/portal-session-bridge"
 codesign --verify --strict "$helpers/portal-session-bridge"

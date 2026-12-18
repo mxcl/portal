@@ -1,6 +1,5 @@
 #if os(macOS)
 import Foundation
-import PortalCore
 
 enum SessionWireProtocol {
     static let currentVersion: UInt16 = 2

@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 version=$(plutil -extract CFBundleShortVersionString raw app/TerminalInfo.plist)
 revision=$(git rev-parse HEAD)
 arch=$(uname -m)
-name="Rex-Portal-$version-macos-$arch"
+name="Portal-$version-macos-$arch"
 out="$PWD/.build/candidates/$revision"
 mkdir -p "$out"
 stage=$(mktemp -d "$out/build.XXXXXXXX")
@@ -22,9 +22,9 @@ done
 unset CARGO_TARGET_DIR REX_PORTAL_COMPLETIONS_DIR
 cd "$src"
 scripts/build.sh release
-ditto -c -k --keepParent --sequesterRsrc ".build/beta/Rex Portal.app" "$stage/$name.zip"
+ditto -c -k --keepParent --sequesterRsrc ".build/beta/Portal.app" "$stage/$name.zip"
 ditto -x -k "$stage/$name.zip" "$stage/unpacked"
-app="$stage/unpacked/Rex Portal.app"
+app="$stage/unpacked/Portal.app"
 codesign --verify --strict --deep "$app"
 for item in "$app" "$app/Contents/Helpers/"*; do
   info=$(codesign -dv --verbose=4 "$item" 2>&1)

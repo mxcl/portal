@@ -97,7 +97,7 @@ struct RexStreamTests {
     @Test(.enabled(if: ProcessInfo.processInfo.environment["REX_PORTAL_INTEGRATION"] == "1"))
     func streamReconnectAndRestore() async throws {
         let id = UUID().uuidString
-        let app = ProcessInfo.processInfo.environment["REX_PORTAL_TEST_APP"] ?? ".build/Rex Portal.app"
+        let app = ProcessInfo.processInfo.environment["REX_PORTAL_TEST_APP"] ?? ".build/Portal.app"
         let helper = URL(fileURLWithPath: app).appendingPathComponent("Contents/Helpers/portal-rex-stream")
         let missing = helper.appendingPathExtension("missing")
         func open(_ create: Bool, _ executable: URL, _ log: Log) async throws -> PtySession {

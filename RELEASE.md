@@ -1,4 +1,4 @@
-# Preparing Rex Portal for direct macOS distribution
+# Preparing Portal for direct macOS distribution
 
 ## Local candidate
 

@@ -41,7 +41,7 @@ public enum RexStartup {
 
     static func verifyCLI(at path: String) throws {
         guard FileManager.default.isExecutableFile(atPath: path) else {
-            throw RexError("Install Rex 1.0.1 in /Applications, open it once, then retry. Rex Portal requires the local Rex server.")
+            throw RexError("Install Rex 1.0.1 in /Applications, open it once, then retry. Portal requires the local Rex server.")
         }
         let verifier = Process()
         verifier.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")

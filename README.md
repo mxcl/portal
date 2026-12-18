@@ -1,4 +1,4 @@
-# Rex Portal 0.1.0 beta
+# Portal 0.1.0 beta
 
 A macOS terminal with Portal’s command blocks, completions and history. Rex Server
 owns each local shell. Each new tab creates a Rex session and records the exact
@@ -24,7 +24,7 @@ Install Xcode with the macOS 26 SDK or newer, Rust with Cargo supporting edition
 
 ```sh
 PORTAL_SIGNING_IDENTITY=- ./scripts/build.sh
-open ".build/Rex Portal.app"
+open ".build/Portal.app"
 ```
 
 The build downloads checksum-pinned Fig completions on first use. It signs the
@@ -83,9 +83,9 @@ failed attachment, and restore command history and an exit code across a
 disconnect. They also check the shell's parent against the Rex server PID
 and run vi with a second client attached.
 
-For a manual check, run `echo "$REX_BLOCK $$"` in Rex Portal. From a separate
+For a manual check, run `echo "$REX_BLOCK $$"` in Portal. From a separate
 terminal, use `rex capture -b BLOCK_ID --trim` and compare the output. Quit and
-reopen Rex Portal, then repeat the command to check that the shell PID survived.
+reopen Portal, then repeat the command to check that the shell PID survived.
 
 ## Checking a new Rex build
 

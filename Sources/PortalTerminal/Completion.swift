@@ -2111,7 +2111,7 @@ private final class FigSpecLoader {
     private var cache: [String: LoadedFigSpec] = [:]
 
     init() {
-        if Bundle.main.bundleIdentifier != "dev.mxcl.rex-portal.terminal",
+        if Bundle.main.bundleIdentifier != "dev.mxcl.portal.terminal",
            let override = ProcessInfo.processInfo.environment["REX_PORTAL_COMPLETIONS_DIR"], !override.isEmpty {
             specsRoot = URL(fileURLWithPath: override, isDirectory: true)
         } else {

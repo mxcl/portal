@@ -23,7 +23,7 @@ final class PtySession {
     var onInterruptReconciled: (() -> Void)?
 
     private let sessionRef: SessionRef
-    private let queue = DispatchQueue(label: "dev.mxcl.rex-portal.session-client")
+    private let queue = DispatchQueue(label: "dev.mxcl.portal.terminal.session-client")
     private static let ignoreSIGPIPEOnce: Void = {
         _ = Darwin.signal(SIGPIPE, SIG_IGN)
     }()
@@ -37,7 +37,7 @@ final class PtySession {
     init(sessionRef: SessionRef, streamHelper: URL? = nil) {
         _ = Self.ignoreSIGPIPEOnce
         self.sessionRef = sessionRef
-        self.helper = streamHelper ?? (Bundle.main.bundleIdentifier == "dev.mxcl.rex-portal.terminal"
+        self.helper = streamHelper ?? (Bundle.main.bundleIdentifier == "dev.mxcl.portal.terminal"
             ? Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/portal-rex-stream") : nil)
     }
 
@@ -60,7 +60,7 @@ final class PtySession {
             guard !stopped else { return }
             do {
                 guard sessionRef.location == .local else { throw RexError("Only local Rex sessions are supported") }
-                guard helper != nil else { throw RexError("Run the packaged Rex Portal app") }
+                guard helper != nil else { throw RexError("Run the packaged Portal app") }
                 let id = sessionRef.sessionID
                 let target = try create ? RexClient.create(id: id, directory: workingDirectory, shell: shellPath)
                                         : RexBinding.load(id)

@@ -13,7 +13,7 @@ struct PortalTerminalApp: App {
         if CommandLine.arguments.dropFirst().first == "--check" {
             do {
                 try RexStartup.check()
-                print("Rex Portal \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?") • compatible local Rex server")
+                print("Portal \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?") • compatible local Rex server")
                 exit(EXIT_SUCCESS)
             } catch {
                 FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
@@ -51,7 +51,7 @@ final class TerminalDelegate: NSObject, NSApplicationDelegate, ObservableObject 
     let workspace = TerminalWorkspace()
     private var openedWindow = false
 
-    @Published private(set) var ready = Bundle.main.bundleIdentifier != "dev.mxcl.rex-portal.terminal"
+    @Published private(set) var ready = Bundle.main.bundleIdentifier != "dev.mxcl.portal.terminal"
     private var pendingFolders: [URL] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -59,10 +59,11 @@ final class TerminalDelegate: NSObject, NSApplicationDelegate, ObservableObject 
             while !ready {
                 do {
                     try await Task.detached { try RexStartup.check() }.value
+                    Self.importBetaDefaults()
                     ready = true
                 } catch {
                     let alert = NSAlert()
-                    alert.messageText = "Rex Portal couldn’t connect to Rex"
+                    alert.messageText = "Portal couldn’t connect to Rex"
                     alert.informativeText = error.localizedDescription + "\n\nYour saved windows will be preserved."
                     alert.addButton(withTitle: "Retry")
                     alert.addButton(withTitle: "Rex Website")
@@ -79,6 +80,17 @@ final class TerminalDelegate: NSObject, NSApplicationDelegate, ObservableObject 
             pendingFolders.removeAll()
             if !openedWindow { newWindow(restoringWindows: true) }
         }
+    }
+
+    // The former standalone terminal shares our bundle ID, but its windows
+    // belong to another daemon. Import only Rex-backed beta preferences.
+    static func importBetaDefaults(into defaults: UserDefaults = .standard) {
+        guard !defaults.bool(forKey: "importedRexPortalDefaults") else { return }
+        let beta = defaults.persistentDomain(forName: "dev.mxcl.rex-portal.terminal") ?? [:]
+        for key in ["rexTerminalWindows", "allowCompletionScripts"] where defaults.object(forKey: key) == nil {
+            if let value = beta[key] { defaults.set(value, forKey: key) }
+        }
+        defaults.set(true, forKey: "importedRexPortalDefaults")
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {

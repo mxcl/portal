@@ -1,12 +1,12 @@
-# Rex Portal 0.1.0 beta
+# Portal 0.1.0 beta
 
-Rex Portal is an independent macOS terminal that groups commands into blocks.
+Portal is an independent macOS terminal that groups commands into blocks.
 Rex Server keeps the shells running. This beta supports the specific Rex build
 listed in the [README](README.md). The binary stream protocol can change.
 
 ## Getting started
 
-Install and open Rex first, then open Rex Portal. Run `echo "$REX_BLOCK $$"`.
+Install and open Rex first, then open Portal. Run `echo "$REX_BLOCK $$"`.
 Quit and reopen Portal, press Up Arrow and run the command again. The block
 identifier and shell PID should match. Closing a used tab detaches it. Choose
 **Exit Terminal Session** only when you want to end its shell.
@@ -46,7 +46,7 @@ startup scripts. Rex maintains its own state. Quitting Portal preserves sessions
 
 If setup fails, verify the installed Rex version and open Rex before retrying.
 To run the compatibility check from another terminal without restoring windows,
-run `"/Applications/Rex Portal.app/Contents/MacOS/PortalTerminalApp" --check`.
+run `"/Applications/Portal.app/Contents/MacOS/PortalTerminalApp" --check`.
 If reporting a bug, include macOS and Rex versions, the check result and a
 minimal example. Redact paths and identifying details. Avoid attaching raw
 journal files, command history or stream credentials.

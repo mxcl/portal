@@ -15,7 +15,7 @@ swift build -c "$configuration" --product PortalTerminalApp
 bin=$(swift build -c "$configuration" --show-bin-path)
 stage=$(mktemp -d "$PWD/.build/stage.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
-app="$stage/Rex Portal.app"
+app="$stage/Portal.app"
 contents="$app/Contents"
 resources="$contents/Resources"
 mkdir -p "$contents/MacOS" "$resources"
@@ -43,6 +43,6 @@ codesign --verify --strict --deep "$app"
 output="$PWD/.build"
 if [[ "$configuration" == release ]]; then output="$output/beta"; fi
 mkdir -p "$output"
-rm -rf "$output/Rex Portal.app"
+rm -rf "$output/Portal.app"
 mv "$app" "$output/"
-echo "$output/Rex Portal.app"
+echo "$output/Portal.app"

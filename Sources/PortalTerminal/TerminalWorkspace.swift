@@ -177,12 +177,12 @@ public final class TerminalWorkspace: ObservableObject {
         window.isReleasedWhenClosed = false
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
-        window.toolbar = NSToolbar(identifier: "dev.mxcl.rex-portal.terminal.titlebar")
+        window.toolbar = NSToolbar(identifier: "dev.mxcl.portal.terminal.titlebar")
         window.toolbarStyle = .unifiedCompact
         window.titlebarSeparatorStyle = .none
         // New Window must remain separate even when the system prefers tabs.
         // Explicit New Tab below opts into AppKit's native tab group.
-        window.tabbingIdentifier = "dev.mxcl.rex-portal.terminal"
+        window.tabbingIdentifier = "dev.mxcl.portal.terminal"
         window.tabbingMode = .disallowed
         window.contentViewController = controller
         window.contentMinSize = NSSize(width: 760, height: 480)

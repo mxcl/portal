@@ -4072,10 +4072,10 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
     private let gitTreeView = GitTreeView(frame: .zero)
     private let resizeTooltipView = ResizeMetricsTooltipView()
     private let completionEngine = PortalCompletionEngine()
-    private let completionQueue = DispatchQueue(label: "dev.mxcl.rex-portal.completion", qos: .userInitiated)
+    private let completionQueue = DispatchQueue(label: "dev.mxcl.portal.terminal.completion", qos: .userInitiated)
     private let gitStateProvider = GitDirectoryStateProvider()
-    private let gitStateQueue = DispatchQueue(label: "dev.mxcl.rex-portal.git-state", qos: .utility)
-    private let sessionCleanupQueue = DispatchQueue(label: "dev.mxcl.rex-portal.session-cleanup", qos: .utility)
+    private let gitStateQueue = DispatchQueue(label: "dev.mxcl.portal.terminal.git-state", qos: .utility)
+    private let sessionCleanupQueue = DispatchQueue(label: "dev.mxcl.portal.terminal.session-cleanup", qos: .utility)
     private let completionPopup = CompletionPopupController()
     private var completionRequestSerial = 0
     private var completionCancellation: CompletionCancellation?
@@ -6423,7 +6423,7 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
                 FileManager.default.isExecutableFile(atPath: $0) ? $0 : nil
             } ?? "/bin/zsh")
 
-        let bundleIdentifier = Bundle.main.bundleIdentifier ?? "dev.mxcl.rex-portal"
+        let bundleIdentifier = Bundle.main.bundleIdentifier ?? "dev.mxcl.portal.terminal"
         let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
         let initScript = """
             export PORTAL=1

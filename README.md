@@ -50,3 +50,33 @@ and switches in and out of the alternate screen.
 For a manual check, run `echo "$REX_BLOCK $$"` in Rex Portal. From a separate
 terminal, use `rex capture -b BLOCK_ID --trim` and compare the output. Quit and
 reopen Rex Portal, then repeat the command to check that the shell PID survived.
+
+## Experimental terminal stream
+
+Run `uv run scripts/probe-rex-stream.py` with the local Rex server running.
+The probe is independent of the app. It checks the server build before creating
+a disposable session and removes that session on exit. It never attaches to a
+user-selected block. It uses the CLI for the control connection and a direct
+WebSocket for output. Tickets and resume secrets stay in memory.
+
+On Rex 1.0.1, API revision 31, the observed behavior was as follows.
+
+- Hold a CLI control attachment open and request a terminal ticket using
+  [data.connect](https://www.superlogical.com/rex/docs/reference/api). A ticket
+  obtained from a CLI invocation that had already exited failed in testing.
+- Negotiate `rex.data.terminal.v1` on the local Unix socket at `/api/data`.
+  HELLO is byte 0x01 and the 16 decoded ticket bytes. The observed WELCOME
+  was 32 bytes starting with 0x81. Treat its next 16 bytes as a secret.
+- Initial output starts with a Ghostty snapshot. Subsequent binary output
+  preserved OSC 133, carriage returns and overwritten text in the test.
+- After an abrupt data socket loss, RESUME (0x02, secret, little-endian
+  64-bit count of consumed payload bytes including the initial snapshot)
+  recovered exactly the missed output. A clean close instead yielded
+  rejection 0x03 on resume. A new attachment delivered another snapshot.
+  Absence of literal OSC bytes does not establish what the snapshot encodes.
+
+These observations are specific to the tested build. The probe does not decode
+general snapshots or handle backpressure. Before enabling streaming in the app,
+test large transfers, long disconnects and cold starts. Keep a local record of
+command boundaries for replay. Select the backend before shell initialization.
+If a stream fails mid-command, never resend input or bootstrap a replacement shell.

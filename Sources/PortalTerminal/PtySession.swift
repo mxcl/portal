@@ -1127,18 +1127,6 @@ final class PtySession {
             return try stageSessiondApp(bundled)
         }
 
-        for candidate in [
-            "TerminalHelpers/target/debug/portal-sessiond",
-            "TerminalHelpers/target/release/portal-sessiond"
-        ] {
-            let path = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-                .appendingPathComponent(candidate)
-                .path
-            if FileManager.default.isExecutableFile(atPath: path) {
-                return path
-            }
-        }
-
         throw NSError(
             domain: NSPOSIXErrorDomain,
             code: Int(ENOENT),

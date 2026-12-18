@@ -739,7 +739,7 @@ impl Session {
     fn decrement_attached_client_count(&self) {
         if let Ok(previous) =
             self.attached_client_count
-                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |count| {
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |count| {
                     count.checked_sub(1)
                 })
         {

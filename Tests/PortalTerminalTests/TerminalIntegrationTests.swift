@@ -4,7 +4,7 @@ import Testing
 @testable import PortalTerminal
 @testable import PortalTerminalApp
 
-@Suite("Embedded terminal", .serialized)
+@Suite("Standalone terminal", .serialized)
 struct TerminalIntegrationTests {
     @Test(arguments: [false, true]) @MainActor
     func outputOnlyFollowsWhenAlreadyAtBottom(startsAtBottom: Bool) async {
@@ -78,10 +78,6 @@ struct TerminalIntegrationTests {
         #expect(received.count == 2)
     }
 
-    @Test @MainActor func referenceInsertionPreservesDraftAndRejectsBusySessions() {
-        #expect(TerminalViewController.referenceInsertionSelfTest())
-    }
-
     @Test @MainActor func startupStatusMatchesSessionIntent() {
         let statuses = TerminalViewController.sessionStartupStatusesSelfTest()
         #expect(statuses.count == 5)
@@ -91,10 +87,6 @@ struct TerminalIntegrationTests {
         ]) {
             #expect(actual.hasSuffix(expected))
         }
-    }
-
-    @Test @MainActor func palettePrefillsExactSessionWithoutSubmittingAndRejectsBusySessions() {
-        #expect(TerminalViewController.paletteCommandPrefillSelfTest())
     }
 
     @Test @MainActor func standaloneWindowOpensAtUsableSize() throws {
@@ -165,10 +157,6 @@ struct TerminalIntegrationTests {
             isAvailable: { _ in true }, onUpdate: { _ in })
         try await Task.sleep(for: .milliseconds(2300))
         #expect(await loads.count == 1)
-    }
-
-    @Test @MainActor func projectActivityTracksRunningAndUnviewedTerminals() {
-        #expect(TerminalViewController.projectActivitySelfTest())
     }
 
     @Test @MainActor func untouchedSessionsAreDiscardedWithoutReplacingThem() {

@@ -18,7 +18,6 @@ core-foundation = "0.10"
 security-framework = "3.7"
 
 [profile.release]
-strip = true
 lto = true
 codegen-units = 1
 panic = "abort"

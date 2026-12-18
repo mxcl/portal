@@ -100,13 +100,42 @@ def snapshot(ws):
     return initial
 
 
-def probe(path, session, block):
+@contextmanager
+def fixture(script):
+    created = json.loads(cli("new", "Portal-probe-" + os.urandom(4).hex(), "--json",
+                             "--shell=none", "--", "/bin/sh", "-c", script))
+    session = created["session_id"]
+    try:
+        block = created["initial_windows"][0]["block_ids"][0]
+        await_text(block, b"READY")
+        yield session, block
+    finally:
+        cli("kill", session)
+
+
+def await_text(block, text):
     for _ in range(30):
-        if b"READY" in cli("capture", "-b", block, "--trim"):
+        if text in cli("capture", "-b", block, "--trim"):
             break
         time.sleep(.1)
     else:
-        raise RuntimeError("Fixture shell did not start")
+        raise RuntimeError("Fixture output did not arrive")
+
+
+def cold_snapshot(path, command, status):
+    # Different OSC payloads, identical visible output. Compare the entire snapshot
+    # before the trailing Rex resize APC, whose channel nonce differs per attachment.
+    script = SHELL.replace("YWJj", command).replace("D;7", "D;" + status)
+    with fixture(script) as (session, block):
+        cli("send", "-b", block, "same\n")
+        await_text(block, b"FINAL")
+        with control(session, block) as hello, stream(path, hello) as (ws, _):
+            data, separator, resize = snapshot(ws).rpartition(b"\x1b_rex1;")
+            require(separator and b'"type":"resize"' in resize, "Unexpected snapshot trailer")
+            return data
+
+
+def probe(path, session, block):
     with control(session, block) as hello:
         with stream(path, hello) as (ws, secret):
             initial = snapshot(ws)
@@ -119,12 +148,7 @@ def probe(path, session, block):
             ws.socket.shutdown(socket.SHUT_RDWR)
             ws.socket.close()
         cli("send", "-b", block, "offline\n")
-        for _ in range(30):
-            if b"offline" in cli("capture", "-b", block, "--trim"):
-                break
-            time.sleep(.1)
-        else:
-            raise RuntimeError("No output produced during disconnect")
+        await_text(block, b"offline")
         resume = b"\x02" + secret + offset.to_bytes(8, "little")
         with stream(path, resume) as (ws, _):
             replay = read_until(ws, EXPECTED)
@@ -146,13 +170,15 @@ def main():
     path = Path(unquote(endpoint.path))
     require(endpoint.scheme == "unix" and not endpoint.netloc and path.is_absolute()
             and path.is_socket() and path.stat().st_uid == os.getuid(), "Expected local Rex socket")
-    created = json.loads(cli("new", "Portal-probe-" + os.urandom(4).hex(), "--json",
-                             "--shell=none", "--", "/bin/sh", "-c", SHELL))
-    session = created["session_id"]
-    try:
-        probe(str(path), session, created["initial_windows"][0]["block_ids"][0])
-    finally:
-        cli("kill", session)
+    with fixture(SHELL) as (session, block):
+        probe(str(path), session, block)
+    baseline = cold_snapshot(path, "YWJj", "7")
+    for command, status in [("ZGVm", "7"), ("YWJj", "3")]:
+        require(cold_snapshot(path, command, status) == baseline,
+                "Snapshot changed. Review the decoder and OSC behavior.")
+    print("Cold snapshot identical after changing the command payload or exit status.")
+    after = json.loads(cli("whoami", "--json"))
+    require(after["instance_id"] == info["instance_id"], "Server restarted during probe")
 
 
 if __name__ == "__main__":

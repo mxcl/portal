@@ -80,3 +80,12 @@ general snapshots or handle backpressure. Before enabling streaming in the app,
 test large transfers, long disconnects and cold starts. Keep a local record of
 command boundaries for replay. Select the backend before shell initialization.
 If a stream fails mid-command, never resend input or bootstrap a replacement shell.
+
+The cold-start check also compares three fresh snapshots with identical visible
+output, varying the OSC 133 command payload and exit code separately. Excluding
+the per-connection resize APC, all three were byte-identical on the tested build.
+Portal must retain those fields independently to reconstruct command blocks.
+
+Protocol references for comparison include [RexPocket's terminal stream](https://github.com/leizhiyuan/rexpocket/blob/master/core/src/main/kotlin/me/leaver/rexpocket/core/TerminalStream.kt)
+and [herdr-mcp's server identity checks](https://github.com/whshang/herdr-mcp/blob/main/crates/herdr-mcp/src/rex_terminal.rs).
+The probe was implemented independently.

@@ -77,7 +77,7 @@ struct ProjectViewCommands: Commands {
             ))
             .disabled(model == nil)
             Divider()
-            ForEach([ProjectTab.terminal, .diff, .info, .agent]) { tab in
+            ForEach([ProjectTab.terminal, .diff, .info]) { tab in
                 Button("Show \(tab.title)") { model?.selectedTab = tab }
                     .keyboardShortcut(KeyEquivalent(tab.rawValue.first!), modifiers: [.command, .option])
                     .disabled(model?.availableTabs.contains(tab) != true)

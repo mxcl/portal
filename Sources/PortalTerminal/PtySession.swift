@@ -237,7 +237,7 @@ final class PtySession {
     ) {
         queue.async { [weak self] in
             guard let self, !self.hasStopped() else { return }
-            self.attachCommand = .attachV2(version: SessionWireProtocol.currentVersion, role: .mac,
+            self.attachCommand = self.sessionRef.isAgent ? nil : .attachV2(version: SessionWireProtocol.currentVersion, role: .mac,
                                            clientID: self.clientID, sessionID: self.wireSessionID,
                                            workingDirectory: workingDirectory.path, shellPath: shellPath,
                                            environment: environment)
@@ -249,7 +249,11 @@ final class PtySession {
                     throw Self.unsupportedProtocolError()
                 }
                 let attachCommand: SessionWireProtocol.ClientCommand
-                if version >= SessionWireProtocol.currentVersion {
+                if self.sessionRef.isAgent {
+                    guard version >= 2 else { throw Self.unsupportedProtocolError() }
+                    attachCommand = .joinV2(version: version, role: .mac, clientID: self.clientID,
+                                            sessionID: self.wireSessionID)
+                } else if version >= SessionWireProtocol.currentVersion {
                     attachCommand = .attachV2(
                         version: version,
                         role: .mac,
@@ -505,6 +509,12 @@ final class PtySession {
         }
     }
 
+    static func agentHistory(_ text: String) -> String {
+        let history = text.replacingOccurrences(of: "\u{1b}]133;D;0\u{7}", with: "")
+        let start = "\u{1b}]133;C;Y29kZXg=\u{7}"
+        return history.contains(start) ? history : start + history
+    }
+
     private func handleProtocolEvent(_ event: SessionWireProtocol.ServerEvent) {
         switch event {
         case .output(let text):
@@ -523,7 +533,10 @@ final class PtySession {
         case .historyPage(_, _, _, let text):
             treatsNextOutputAsLegacyHistory = false
             // Fullscreen content belongs to the live screen, after command-history replay.
-            onHistoryOutput?(text + pendingScreen)
+            // The daemon infers an idle shell when the login process owns the TTY.
+            // For agent sessions the login process *is* Codex.
+            let history = sessionRef.isAgent ? Self.agentHistory(text) : text
+            onHistoryOutput?(history + pendingScreen)
             pendingScreen = ""
         case .snapshot(_, _, _, let contents):
             pendingScreen = contents.hasPrefix("\u{1B}[?1049h") ? contents : ""
@@ -534,7 +547,9 @@ final class PtySession {
         case .protocolVersion, .supportedProtocols:
             break
         case .notFound:
-            reportExit(-1)
+            // The relay can announce a reservation before the worker has started the PTY.
+            if sessionRef.isAgent && !hasAttached && reconnectAttempt < 4 { reconnect() }
+            else { reportExit(-1) }
         case .ready(let created):
             hasAttached = true
             reconnectAttempt = 0
@@ -583,7 +598,7 @@ final class PtySession {
                     throw Self.unsupportedProtocolError()
                 }
                 let command: SessionWireProtocol.ClientCommand
-                if self.hasAttached {
+                if self.hasAttached || self.sessionRef.isAgent {
                     // Reconnection must never create a replacement shell or repeat user input.
                     command = Self.reattachCommand(version: version, clientID: self.clientID,
                                                    sessionID: self.wireSessionID)

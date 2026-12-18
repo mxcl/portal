@@ -17,15 +17,19 @@ public final class AgentConsole: Sendable {
     private static let options = ["-c", "cli_auth_credentials_store=\"auto\"", "--disable", "shell_tool",
                                   "-c", "web_search=\"disabled\"", "--sandbox", "read-only"]
 
+    static func bridgeURL(menu: URL) -> URL {
+        // Contents/Library/LoginItems/Portal Menu Helper.app
+        menu.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Helpers/portal-session-bridge")
+    }
+
     init(job: AgentClaim, user: Int) throws {
-        let menu = Bundle.main.bundleURL
-        let contents = menu.deletingLastPathComponent().deletingLastPathComponent()
         guard let shell = Bundle.main.executableURL else { throw AgentFailure("Missing menu helper") }
         let session = AgentState.sessionID(user: user, repository: job.repository, number: job.number)
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("stargate-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                                                attributes: [.posixPermissions: 0o700])
-        bridge.executableURL = contents.appendingPathComponent("Helpers/portal-session-bridge")
+        bridge.executableURL = Self.bridgeURL(menu: Bundle.main.bundleURL)
         let input = Pipe()
         bridge.standardInput = input
         bridge.standardOutput = FileHandle.nullDevice

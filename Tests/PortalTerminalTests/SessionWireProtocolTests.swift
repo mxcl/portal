@@ -5,6 +5,16 @@ import Testing
 
 @Suite("Session wire protocol")
 struct SessionWireProtocolTests {
+    @Test("Agent replay preserves the interactive command across daemon idle reconciliation")
+    func agentReplay() {
+        let start = "\u{1b}]133;C;Y29kZXg=\u{7}"
+        let end = "\u{1b}]133;D;0\u{7}"
+        #expect(PtySession.agentHistory(start + "review" + end) == start + "review")
+        #expect(PtySession.agentHistory("clipped") == start + "clipped")
+        #expect(SessionRef.local("agent-abc").isAgent)
+        #expect(!SessionRef.local("other").isAgent)
+    }
+
     @Test("attach encoding is deterministic and round-trippable")
     func attachEncoding() throws {
         let line = SessionWireProtocol.encode(.attach(

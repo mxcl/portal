@@ -72,6 +72,8 @@ struct SessionRef: Codable, Hashable, Sendable {
         hasher.combine(sessionID)
     }
 
+    var isAgent: Bool { sessionID.hasPrefix("agent-") }
+
     static func local(_ sessionID: String) -> SessionRef {
         SessionRef(location: .local, sessionID: sessionID)
     }

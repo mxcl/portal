@@ -8,17 +8,19 @@ import Testing
 #if os(macOS)
 extension PortalAppTestSuite {
 
-@Test("Agent tab follows the selected project and suspends terminal commands")
+@Test("Agent and statistics columns follow project selection independently of the host terminal")
 @MainActor
 func agentProjectTab() {
     let model = AppModel(connectToHelper: false)
+    model.configuration = AppConfiguration(root: "/projects", machine: "Mac",
+        folders: [SyncFolder(name: "repo", isLocal: true, availableLocally: true)])
     model.localProjects = ["repo": PeerProject(name: "repo", placement: .checkedOut, githubRepositories: ["owner/repo"])]
     model.selectedProjectName = "repo"
-    #expect(model.availableTabs.contains(.agent))
-    model.selectedTab = .agent
-    #expect(!model.showsProjectTerminal)
+    model.selectedTab = .terminal
+    #expect(model.agentRepositories == ["owner/repo"])
+    #expect(model.showsProjectTerminal)
     model.selectedProjectName = "unknown"
-    #expect(!model.availableTabs.contains(.agent))
+    #expect(model.agentRepositories.isEmpty)
 }
 
 @Test("Sidebar counts use the local GitHub identity or the first known peer without inventing zero counts")

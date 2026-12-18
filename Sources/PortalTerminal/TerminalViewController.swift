@@ -4810,7 +4810,7 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
 
     func stopAllSessions() {
         for tab in tabs {
-            let shouldKillUnpersistedSession = !shouldPersistSession(tab) && !isSessionVisibleOutsideTab(tab)
+            let shouldKillUnpersistedSession = !tab.sessionRef.isAgent && !shouldPersistSession(tab) && !isSessionVisibleOutsideTab(tab)
             stopRunningElapsedUpdates(for: tab)
             if shouldKillUnpersistedSession {
                 tab.session.kill()
@@ -5619,7 +5619,7 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
     }
 
     private func shouldPersistSession(_ tab: TerminalTab) -> Bool {
-        tab.commandCount > 0 && !tab.hasExited && !sessionCatalog.isExited(tab.sessionRef)
+        !tab.sessionRef.isAgent && tab.commandCount > 0 && !tab.hasExited && !sessionCatalog.isExited(tab.sessionRef)
     }
 
     private func shouldStoreSession(_ tab: TerminalTab) -> Bool {
@@ -6486,7 +6486,7 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
             tab.outputProcessor.flushAndFinish { [weak self, weak tab] in
                 guard let self, let tab else { return }
                 guard tab.sessionRef == configuredSessionRef else { return }
-                self.setCommandBarStatusText("Shell exited with status \(status)", in: tab)
+                self.setCommandBarStatusText(tab.sessionRef.isAgent ? "Codex session ended or unavailable" : "Shell exited with status \(status)", in: tab)
                 for blockID in exitChange.finishedBlockIDs {
                     self.ensureBlockView(for: blockID, in: tab)
                     self.updateBlockViewNow(for: blockID, in: tab)
@@ -7892,11 +7892,14 @@ final class TerminalViewController: NSViewController, NSTextViewDelegate {
 
     private func focusInput(for tab: TerminalTab) {
         guard activeTabID == tab.id else { return }
+        // A background agent wake must never steal typing from the project terminal.
+        if tab.sessionRef.isAgent && !shouldRestoreCommandFocus { return }
         view.window?.makeFirstResponder(commandFocusTarget(for: tab))
     }
 
     private func shouldSendInputToPty(in tab: TerminalTab) -> Bool {
-        Self.shouldSendInputToPty(
+        if tab.sessionRef.isAgent { return !tab.hasExited && !tab.isFindMode }
+        return Self.shouldSendInputToPty(
             isFindMode: tab.isFindMode,
             isTerminalControlActive: tab.isTerminalControlActive,
             isCommandRunning: isCommandRunning(in: tab)

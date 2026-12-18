@@ -877,7 +877,7 @@ consistency contract.
 
 ## GitHub Agent mode
 
-The right pane’s Agent tab enables future openings for one GitHub repository
+The fourth column enables future openings for one GitHub repository
 and account. Settings → GitHub orders Macs connected to the same account.
 Each helper advertises checked-out projects when sync is active, Codex and gh
 are signed in, and its worker is free. An enabled helper checks the relay every
@@ -900,3 +900,14 @@ requires a non-draft PR against the default branch, a clean GitHub merge state,
 no outstanding review requirement, and successful checks. The worker waits up
 to 15 minutes for CI. Missing checks leave the PR open. The relay stores the
 latest outcome for each opening and returns the 100 most recent jobs.
+
+
+The project window keeps the project list, history, host terminal or diff,
+Agent and GitHub columns side by side. GitHub shows the relay counts per remote.
+Each claimed opening has a dedicated session on its assigned Mac. The helper
+starts that session through the signed bridge, without requiring an open Hub.
+Codex runs with structured output and the terminal resumes the exact final
+review thread interactively. The automated decision alone goes to the GitHub
+broker. Follow-up messages stay in Codex. A connected Hub joins locally or
+over the configured SSH host. Closing the view detaches it without killing
+the session. A missing session never creates a replacement shell.

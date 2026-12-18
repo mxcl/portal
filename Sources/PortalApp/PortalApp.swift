@@ -33,7 +33,7 @@ struct PortalApp: App {
                 .focusedSceneValue(\.paletteModel, model)
                 .background(GlobalShortcutReceiver(model: model))
         }
-        .defaultSize(width: 1180, height: 720)
+        .defaultSize(width: 1980, height: 920)
         .windowResizability(.contentMinSize)
         .commands {
             SidebarCommands()
@@ -450,10 +450,10 @@ final class AppModel: ObservableObject {
     }
 
     var showsProjectTerminal: Bool {
-        selectedTab != .agent && !showsCommitDiff && projectTerminalSources.contains(selectedProjectHostSource)
+        !showsCommitDiff && projectTerminalSources.contains(selectedProjectHostSource)
     }
 
-    var showsCommitDiff: Bool { selectedTab != .agent && selectedCommitID != nil && selectedStaging == nil }
+    var showsCommitDiff: Bool { selectedCommitID != nil && selectedStaging == nil }
 
     var selectedProjectHostSource: ProjectSource {
         if let source = terminalSource,
@@ -514,9 +514,7 @@ final class AppModel: ObservableObject {
     }
 
     var availableTabs: [ProjectTab] {
-        var tabs: [ProjectTab] = !projectTerminalSources.isEmpty ? [.info, .diff, .terminal] : [.info, .diff]
-        if !agentRepositories.isEmpty { tabs.append(.agent) }
-        return tabs
+        !projectTerminalSources.isEmpty ? [.info, .diff, .terminal] : [.info, .diff]
     }
 
     var stagingCheckouts: [ProjectStaging] {
@@ -852,7 +850,6 @@ final class AppModel: ObservableObject {
         recordNavigation()
         paletteNavigation = UUID()
         terminalSource = nil
-        if selectedTab == .agent { selectedTab = .info }
         selectedProjectName = name
         if let name { UserDefaults.standard.set(name, forKey: selectedProjectKey) }
         else { UserDefaults.standard.removeObject(forKey: selectedProjectKey) }
@@ -1895,7 +1892,6 @@ struct ProjectBrowserView: View {
     @State private var search = ""
     @State private var visibility: NavigationSplitViewVisibility = .all
     @State private var projectSelection: String?
-    @State private var hostPaneWidth: CGFloat = 600
     @AppStorage("git-tree-column-width") private var gitTreeColumnWidth = 440.0
     @State private var initialGitTreeColumnWidth: Double
 
@@ -2005,54 +2001,26 @@ struct ProjectBrowserView: View {
                     }
                 }
         } detail: {
-            if model.showsCommitDiff {
-                ProjectDetailView(model: model)
-            } else if let name = model.selectedProjectName {
-                Group {
-                    if model.selectedTab == .agent, !model.agentRepositories.isEmpty {
-                        AgentPane(model: model)
-                    } else {
+            HSplitView {
+                VStack(spacing: 0) {
+                    if model.showsCommitDiff {
+                        ProjectDetailView(model: model)
+                    } else if let name = model.selectedProjectName {
+                        if model.showsProjectHostTabs {
+                            ProjectHostHeader(model: model)
+                            Divider()
+                        }
                         HostControls(project: name, model: model)
+                    } else {
+                        ContentUnavailableView("Select a Project", systemImage: "sidebar.left")
                     }
                 }
-                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { hostPaneWidth = $0 }
-                    .toolbar {
-                        if model.showsProjectHostTabs {
-                            ToolbarItem(placement: .primaryAction) {
-                                HStack {
-                                    Spacer(minLength: 0)
-                                    HStack(spacing: 0) {
-                                        if !model.projectTerminalSources.isEmpty || !model.agentRepositories.isEmpty {
-                                            HostTabs(model: model).fixedSize()
-                                        }
-                                        if !model.projectCheckoutSources.isEmpty {
-                                            Menu {
-                                                ForEach(model.projectCheckoutSources, id: \.self) { source in
-                                                    Button(model.projectSourceLabel(source)) {
-                                                        model.selectProjectHost(source)
-                                                    }
-                                                }
-                                            } label: {
-                                                Image(systemName: "plus")
-                                            }
-                                            .menuIndicator(.hidden)
-                                            .menuStyle(.borderlessButton)
-                                            .fixedSize()
-                                            .padding(.horizontal, 8)
-                                            .help("Check out on another host")
-                                            .accessibilityLabel("Check out on another host")
-                                        }
-                                    }
-                                    .glassEffect()
-                                    Spacer(minLength: 0)
-                                }
-                                .frame(width: max(0, hostPaneWidth - 24))
-                            }
-                            .sharedBackgroundVisibility(.hidden)
-                        }
-                    }
-            } else {
-                ContentUnavailableView("Select a Project", systemImage: "sidebar.left")
+                .frame(minWidth: 410, idealWidth: 600, maxWidth: .infinity, maxHeight: .infinity)
+                AgentPane(model: model)
+                    .id(model.selectedProjectName)
+                    .frame(minWidth: 430, idealWidth: 520, maxWidth: .infinity, maxHeight: .infinity)
+                RepositoryStatsPane(model: model)
+                    .frame(minWidth: 210, idealWidth: 244, maxWidth: 350, maxHeight: .infinity)
             }
         }
         .focusedSceneValue(\.projectTerminalCommandsEnabled, model.showsProjectTerminal)
@@ -2062,7 +2030,7 @@ struct ProjectBrowserView: View {
         .navigationSplitViewStyle(.balanced)
         // Use the system Copy command so text responders take priority and Edit flashes.
         .copyable(model.selectedCommit.map { [$0.oid] } ?? [])
-        .frame(minWidth: 860, minHeight: 520)
+        .frame(minWidth: 1660, minHeight: 620)
         .overlay {
             if !model.helperAvailable {
                 HelperUnavailableView(model: model)
@@ -2710,6 +2678,33 @@ private struct ProjectOverview: View {
     }
 }
 
+private struct ProjectHostHeader: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        HStack(spacing: 0) {
+            HostTabs(model: model)
+            if !model.projectCheckoutSources.isEmpty {
+                Menu {
+                    ForEach(model.projectCheckoutSources, id: \.self) { source in
+                        Button(model.projectSourceLabel(source)) { model.selectProjectHost(source) }
+                    }
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .menuIndicator(.hidden)
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .padding(.horizontal, 8)
+                .help("Check out on another host")
+                .accessibilityLabel("Check out on another host")
+            }
+        }
+        .glassEffect()
+        .frame(height: 48)
+    }
+}
+
 private struct HostTabs: View {
     @ObservedObject var model: AppModel
 
@@ -2727,7 +2722,7 @@ private struct HostTabs: View {
             ForEach(sources, id: \.self) { source in
                 let host = model.configuration.hosts.first { .host($0.id) == source }
                 let name = host?.name ?? model.configuration.machine
-                let selected = model.selectedTab != .agent && source == model.selectedProjectHostSource
+                let selected = source == model.selectedProjectHostSource
                 Button {
                     model.selectProjectHost(source)
                 } label: {
@@ -2744,20 +2739,7 @@ private struct HostTabs: View {
                 .help(name)
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
-            if !model.agentRepositories.isEmpty {
-                Button {
-                    model.selectedTab = .agent
-                } label: {
-                    Label("Agent", systemImage: "sparkles")
-                        .labelStyle(.titleAndIcon)
-                        .padding(.horizontal, 12)
-                        .frame(height: 28)
-                        .background(.primary.opacity(model.selectedTab == .agent ? 0.1 : 0), in: Capsule())
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(model.selectedTab == .agent ? .isSelected : [])
-            }
+
         }
         .padding(4)
         .accessibilityElement(children: .contain)

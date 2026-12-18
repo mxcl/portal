@@ -15,14 +15,13 @@ cp "$bin/PortalTerminalApp" "$contents/MacOS/"
 cp -R "$bin/RexPortal_PortalTerminal.bundle" app/session-icon.png "$resources/"
 cargo build --release --locked --manifest-path TerminalHelpers/Cargo.toml
 mkdir -p "$contents/Helpers"
-helper="$contents/Helpers/portal-completions"
-cp TerminalHelpers/target/release/portal-completions "$helper"
+cp TerminalHelpers/target/release/{portal-completions,portal-rex-stream} "$contents/Helpers/"
 scripts/bundle-terminal-completions.sh "$resources"
 xcrun actool app/terminal/AppIcon.icon --compile "$resources" --platform macosx \
   --target-device mac --minimum-deployment-target 26.0 --app-icon AppIcon \
   --include-all-app-icons --enable-on-demand-resources NO \
   --output-partial-info-plist "$stage/icon.plist"
-for bundle in "$helper" "$app"; do
+for bundle in "$contents/Helpers/"* "$app"; do
   codesign --force --sign "$PORTAL_SIGNING_IDENTITY" --options runtime --timestamp=none "$bundle"
 done
 codesign --verify --strict --deep "$app"

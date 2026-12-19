@@ -12,18 +12,17 @@ mkdir -p "$out"
 stage=$(mktemp -d "$out/build.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 terminal_tree=$(cat Terminal.tree)
-[[ "$(git -C ../stargate rev-parse HEAD:Terminal)" == "$terminal_tree" ]] || {
-  echo "Check out the matching Stargate terminal package before packaging." >&2
+[[ "$(git rev-parse "$revision:Terminal")" == "$terminal_tree" ]] || {
+  echo "Terminal has changed. Review the shared package and update Terminal.tree before packaging." >&2
   exit 1
 }
-src="$stage/rex-portal-$version"
-git archive --prefix="rex-portal-$version/" "$revision" | tar -xf - -C "$stage"
-git -C ../stargate archive --prefix=stargate/Terminal/ "$terminal_tree" | tar -xf - -C "$stage"
-tar -czf "$stage/source.tar.gz" -C "$stage" "rex-portal-$version" stargate/Terminal
+src="$stage/portal-$version"
+git archive --prefix="portal-$version/" "$revision" | tar -xf - -C "$stage"
+tar -czf "$stage/source.tar.gz" -C "$stage" "portal-$version"
 cache=.build/vendor/fig-autocomplete
-mkdir -p "$stage/stargate/Terminal/$cache"
-for file in ../stargate/Terminal/"$cache"/*.tgz; do
-  if [[ -f "$file" ]]; then cp "$file" "$stage/stargate/Terminal/$cache/"; fi
+mkdir -p "$src/Terminal/$cache"
+for file in Terminal/"$cache"/*.tgz; do
+  if [[ -f "$file" ]]; then cp "$file" "$src/Terminal/$cache/"; fi
 done
 unset CARGO_TARGET_DIR REX_PORTAL_COMPLETIONS_DIR
 cd "$src"
@@ -47,9 +46,9 @@ for item in Portal-LICENSE Portal-Terminal-LICENSE Rust-Licenses.txt completions
   test -s "$app/Contents/Resources/$item"
 done
 "$app/Contents/MacOS/PortalTerminalApp" --check
-cargo test --manifest-path ../stargate/Terminal/TerminalHelpers/Cargo.toml --locked
+GIT_CONFIG_GLOBAL=/dev/null cargo test --manifest-path Terminal/TerminalHelpers/Cargo.toml --locked
 REX_PORTAL_INTEGRATION=1 REX_PORTAL_TEST_APP="$app" swift test
-REX_PORTAL_INTEGRATION=1 REX_PORTAL_TEST_APP="$app" swift test --package-path ../stargate/Terminal
+REX_PORTAL_INTEGRATION=1 REX_PORTAL_TEST_APP="$app" swift test --package-path Terminal
 uv run scripts/probe-rex-stream.py
 cd "$out"
 mv "$stage/source.tar.gz" "$name-source.tar.gz"

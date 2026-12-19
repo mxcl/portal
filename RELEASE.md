@@ -2,6 +2,11 @@
 
 ## Local candidate
 
+The shared [Stargate](https://github.com/mxcl/stargate) terminal package is
+snapshotted in `Terminal/`. After syncing changes from Stargate, review the
+diff and update `Terminal.tree` with `git rev-parse HEAD:Terminal > Terminal.tree`
+after committing the package. The release script checks that tree ID.
+
 Start with a clean commit, a working Developer ID Application identity, Xcode,
 Rust, Python 3, uv and the supported local Rex server. Override
 `PORTAL_SIGNING_IDENTITY` to select another Developer ID Application certificate.
@@ -17,7 +22,7 @@ source archive with the matching binary. The ZIP is **pre-notarization**.
 
 ## Notarize and install locally
 
-Portal uses `dev.mxcl.portal.terminal`. Stargate owns `dev.mxcl.portal`.
+Portal uses `dev.mxcl.portal.terminal`. Stargate uses `dev.mxcl.stargate`.
 The Rex-backed app keeps its data in `~/Library/Application Support/RexPortal`.
 On first launch it imports saved Rex windows and the completion preference
 from the former Rex Portal beta. It leaves legacy shell sessions alone.

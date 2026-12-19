@@ -214,7 +214,7 @@ struct TerminalIntegrationTests {
             TerminalHost(id: $0, name: $0, peer: $0, directory: "/projects")
         }
         let snapshot = SessionPickerSnapshot(sections: []).offeringNewSessions(on: hosts)
-        #expect(snapshot.sections.map(\.location) == [.sshHost("atlas"), .sshHost("pangolin"), .local])
+        #expect(snapshot.sections.map(\.location) == [.remoteHost("atlas"), .remoteHost("pangolin"), .local])
         #expect(snapshot.sections.filter { $0.location != .local }.allSatisfy { $0.newSession?.action == .create && $0.items.isEmpty })
         #expect(snapshot.offeringNewSessions(on: hosts) == snapshot)
     }
@@ -228,8 +228,8 @@ struct TerminalIntegrationTests {
         var updates: [SessionPickerSnapshot] = []
         picker.refresh(initial: [], excluding: [], homeDirectory: "/tmp",
             loadLocal: { [] }, remoteLoaders: [
-                .sshHost("zebra"): { [] },
-                .sshHost("alpha"): {
+                .remoteHost("zebra"): { [] },
+                .remoteHost("alpha"): {
                     try? await Task.sleep(for: .milliseconds(150))
                     return nil
                 }
@@ -239,10 +239,10 @@ struct TerminalIntegrationTests {
         for _ in 0..<100 where updates.last?.loadingLocations.isEmpty != true {
             try await Task.sleep(for: .milliseconds(10))
         }
-        #expect(updates.first?.loadingLocations == [.local, .sshHost("zebra"), .sshHost("alpha")])
-        #expect(updates.contains { $0.loadingLocations == [.sshHost("alpha")] })
+        #expect(updates.first?.loadingLocations == [.local, .remoteHost("zebra"), .remoteHost("alpha")])
+        #expect(updates.contains { $0.loadingLocations == [.remoteHost("alpha")] })
         #expect(updates.last?.loadingLocations.isEmpty == true)
-        #expect(updates.allSatisfy { $0.sections.map(\.location) == [.sshHost("alpha"), .sshHost("zebra"), .local] })
+        #expect(updates.allSatisfy { $0.sections.map(\.location) == [.remoteHost("alpha"), .remoteHost("zebra"), .local] })
     }
 
     @Test @MainActor func standaloneRestoresTabGroupsAndOmitsClosedTabs() throws {
@@ -502,8 +502,7 @@ struct TerminalIntegrationTests {
         #expect(Ansi.terminalScreenFixedHeightSelfTest())
         #expect(Ansi.terminalScreenDeferredWrapSelfTest())
         #expect(TerminalOutputProcessor.alternateScreenTranscriptSelfTest())
-        #expect(TerminalOutputProcessor.terminalSizeProbeSelfTest())
-        #expect(TerminalOutputProcessor.terminalResponsesAreImmediateSelfTest())
+        #expect(TerminalOutputProcessor.terminalQueriesAreInvisibleSelfTest())
         #expect(TerminalOutputProcessor.inputFeedbackPrioritySelfTest())
         #expect(TerminalOutputProcessor.truncatedHistoryReplaySelfTest())
         #expect(PortalCompletionEngine.calculatorCompletionSelfTest())

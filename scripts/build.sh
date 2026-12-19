@@ -23,7 +23,7 @@ resources="$contents/Resources"
 mkdir -p "$contents/MacOS" "$resources"
 cp app/TerminalInfo.plist "$contents/Info.plist"
 cp "$bin/PortalTerminalApp" "$contents/MacOS/"
-../stargate/Terminal/scripts/bundle.sh "$contents" "$bin"
+Terminal/scripts/bundle.sh "$contents" "$bin"
 xcrun actool app/terminal/AppIcon.icon --compile "$resources" --platform macosx \
   --target-device mac --minimum-deployment-target 26.0 --app-icon AppIcon \
   --include-all-app-icons --enable-on-demand-resources NO \

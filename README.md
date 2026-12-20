@@ -44,6 +44,18 @@ Same Rex block. Same shell. Even the same PID.
 `⌘W` closes a tab. `⌘⇧T` reopens it. **Exit Terminal Session** actually
 quits the shell.
 
+## Remote shells
+
+With Tailscale in `/Applications`, open **Settings → Hosts**. Portal looks
+for compatible Rex servers on your online, untagged devices. It checks
+Rex’s saved endpoints, direct servers on port 7297 and Rex’s built-in
+`rex-…` Tailscale nodes.
+
+Check the starting folder and click **Pair**. Use **File → New Terminal
+Session** to open a shell. Portal saves the device and Rex server identities
+on this Mac. If either changes, verify the new machine before you forget
+the old pairing and pair again. Forgetting a host leaves its shells running.
+
 ## A few things
 
 * I use zsh. That’s what I’ve tested.

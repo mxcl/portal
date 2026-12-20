@@ -24,7 +24,7 @@ mkdir -p "$contents/MacOS" "$resources"
 cp app/TerminalInfo.plist "$contents/Info.plist"
 cp "$bin/PortalTerminalApp" "$contents/MacOS/"
 Terminal/scripts/bundle.sh "$contents" "$bin"
-xcrun actool app/terminal/AppIcon.icon --compile "$resources" --platform macosx \
+xcrun actool "$PWD/app/terminal/AppIcon.icon" --compile "$resources" --platform macosx \
   --target-device mac --minimum-deployment-target 26.0 --app-icon AppIcon \
   --include-all-app-icons --enable-on-demand-resources NO \
   --output-partial-info-plist "$stage/icon.plist"

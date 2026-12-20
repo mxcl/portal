@@ -53,11 +53,17 @@ struct RexStreamTests {
     func remoteRexShell() async throws {
         let env = ProcessInfo.processInfo.environment
         let helper = URL(fileURLWithPath: try #require(env["REX_REMOTE_HELPER"]))
+        let discovered = env["PORTAL_DISCOVERY_TEST"] == nil ? nil : try await RexCandidate.discover()
         for entry in try #require(env["REX_REMOTE_HOSTS"]).split(separator: ",") {
             let fields = entry.components(separatedBy: ":")
             try #require(fields.count == 3)
-            let host = TerminalHost(id: UUID().uuidString, name: fields[0], peer: fields[0],
-                                    directory: fields[1])
+            let host: TerminalHost
+            if let discovered {
+                let candidate = try #require(discovered.first { $0.label.lowercased() == fields[0].lowercased() })
+                host = try candidate.pair(directory: fields[1])
+            } else {
+                host = TerminalHost(id: UUID().uuidString, name: fields[0], peer: fields[0], directory: fields[1])
+            }
             PtySession.configureHosts([host])
             defer { PtySession.configureHosts([]) }
             let ref = SessionRef(location: .remoteHost(host.id), sessionID: UUID().uuidString)

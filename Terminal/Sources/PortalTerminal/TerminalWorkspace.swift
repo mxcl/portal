@@ -14,6 +14,14 @@ public struct TerminalHost: Codable, Equatable, Sendable {
     let pinned: RexRemote?
     let node: TailnetPeer?
 
+    /// Standalone hosts must never fall back to a mutable Rex label.
+    public var isPaired: Bool {
+        guard let node, let pinned, node.id == id, !id.isEmpty,
+              RexRemote.allowed(pinned.endpoint),
+              let address = URLComponents(string: pinned.endpoint)?.host else { return false }
+        return address == node.address || address.lowercased() == node.dns
+    }
+
     public init(id: String, name: String, peer: String, directory: String) {
         self.init(id: id, name: name, peer: peer, directory: directory, pinned: nil, node: nil)
     }

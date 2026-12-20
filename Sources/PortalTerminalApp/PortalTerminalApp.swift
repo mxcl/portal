@@ -63,7 +63,7 @@ final class TerminalDelegate: NSObject, NSApplicationDelegate, ObservableObject 
         guard let data = UserDefaults.standard.data(forKey: "pairedRexHosts"),
               let saved = try? JSONDecoder().decode([TerminalHost].self, from: data),
               Set(saved.map(\.id)).count == saved.count else { return [] }
-        return saved
+        return saved.filter(\.isPaired)
     }
 
     func saveHosts(_ updated: [TerminalHost]) throws {

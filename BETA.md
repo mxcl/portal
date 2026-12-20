@@ -1,7 +1,7 @@
-# Portal 0.1.0 beta
+# Portal 1.0.0-rc.1
 
 Portal is an independent macOS terminal that groups commands into blocks.
-Rex Server keeps the shells running. This beta supports the specific Rex build
+Rex Server keeps the shells running. This release candidate supports the specific Rex build
 listed in the [README](README.md). The binary stream protocol can change.
 
 ## Getting started

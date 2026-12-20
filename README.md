@@ -18,11 +18,13 @@ You’ll need an Apple Silicon Mac running macOS 26 or newer. Install [Rex]
 in `/Applications` and open it once.
 
 > [!IMPORTANT]
-> This is the 0.1.0 beta. I’ve tested it with **Rex 1.0.1**, API 31, build
+> This is **1.0.0-rc.1**. I’ve tested it with **Rex 1.0.1**, API 31, build
 > `fd6318a2`. The streaming protocol is private, so Portal checks the exact
 > build. If you update Rex you may have to wait for me to catch up.
 
-Build it with Xcode, Rust (edition 2024) and Python 3.
+[Download Portal for Mac](https://github.com/mxcl/portal/releases/download/v1.0.0-rc.1/Portal-1.0.0-rc.1-macos-arm64.zip), unzip it and drag **Portal.app** into Applications.
+
+Or build it with Xcode, Rust (edition 2024) and Python 3.
 
 ```console
 $ git clone https://github.com/mxcl/portal.git
@@ -66,7 +68,7 @@ the old pairing and pair again. Forgetting a host leaves its shells running.
 * Your shell carries on while Portal is closed. Some of the output it
   prints in the meantime may be missing when you get back.
 
-More in the [beta notes](BETA.md), including what gets saved on disk and
+More in the [release notes](BETA.md), including what gets saved on disk and
 how to clear it. If you’re curious, [here’s how it works](REX.md).
 
 ## Where’s Stargate?

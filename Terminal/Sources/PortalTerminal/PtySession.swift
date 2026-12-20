@@ -346,6 +346,13 @@ final class PtySession {
 
     private static func resolveRemote(_ id: String) throws -> RexRemote {
         guard let host = configuredHost(id) else { throw RexError("Unknown terminal host") }
+        if let pinned = host.pinned {
+            guard let node = host.node, try TailnetPeer.online().contains(node) else {
+                throw RexError("Paired device is offline or changed. Check Portal’s Hosts settings.")
+            }
+            try pinned.validate()
+            return pinned
+        }
         return try RexRemote.resolve(peer: host.peer)
     }
 

@@ -7,18 +7,18 @@ struct RexDirectoryEntry: Decodable {
 }
 
 /// Pin a tab to a Rex machine, independently of the mutable label in Rex's host list.
-struct RexRemote: Codable, Equatable {
+struct RexRemote: Codable, Equatable, Sendable {
     let endpoint: String
     let hostID: UUID
 
-    static func endpoint(for peer: String, hosts: Data) throws -> String {
-        struct Inventory: Decodable {
-            struct Entry: Decodable {
-                struct Host: Decodable { let label: String; let endpoints: [String] }
-                let host: Host
-            }
-            let hosts: [Entry]
+    struct Inventory: Decodable {
+        struct Entry: Decodable {
+            struct Host: Decodable { let label: String; let endpoints: [String] }
+            let host: Host
         }
+        let hosts: [Entry]
+    }
+    static func endpoint(for peer: String, hosts: Data) throws -> String {
         let matches = try JSONDecoder().decode(Inventory.self, from: hosts).hosts
             .map(\.host).filter { $0.label.caseInsensitiveCompare(peer) == .orderedSame }
         guard matches.count == 1, let endpoint = matches[0].endpoints.first(where: allowed) else {
@@ -46,10 +46,15 @@ struct RexRemote: Codable, Equatable {
         return try identify(endpoint)
     }
 
-    private static func identify(_ endpoint: String) throws -> Self {
+    static func identify(_ endpoint: String) throws -> Self {
+        try inspect(endpoint).remote
+    }
+
+    static func inspect(_ endpoint: String) throws -> (remote: Self, directory: String) {
         struct Identity: Decodable {
             struct Principal: Decodable { let kind: String }
             let principal: Principal
+            let account: String?
             let host_id: UUID
             let endpoint: String
         }
@@ -59,9 +64,16 @@ struct RexRemote: Codable, Equatable {
         guard identity.principal.kind == "tailscale", identity.endpoint == endpoint else {
             throw RexError("Rex did not authenticate over Tailscale")
         }
-        try JSONDecoder().decode(RexServer.self,
-            from: RexClient.run(["api", "call", "server.version"], endpoint: endpoint)).validate()
-        return Self(endpoint: endpoint, hostID: identity.host_id)
+        let data = try RexClient.run(["api", "call", "server.version"], endpoint: endpoint)
+        try JSONDecoder().decode(RexServer.self, from: data).validate()
+        struct Platform: Decodable { let platform: String? }
+        let platform = try JSONDecoder().decode(Platform.self, from: data).platform ?? ""
+        var folder = "/"
+        if let user = identity.account, !user.isEmpty, !user.contains("/"), user != ".", user != ".." {
+            if platform.hasPrefix("darwin") { folder = "/Users/" + user }
+            if platform.hasPrefix("linux") { folder = user == "root" ? "/root" : "/home/" + user }
+        }
+        return (Self(endpoint: endpoint, hostID: identity.host_id), folder)
     }
 
     func validate() throws {

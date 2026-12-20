@@ -5,13 +5,22 @@ import Combine
 import SwiftUI
 
 /// The peer name identifies a direct host in Rex.
-public struct TerminalHost: Equatable, Sendable {
+public struct TerminalHost: Codable, Equatable, Sendable {
     public let id: String
     public let name: String
     public let peer: String
     public let directory: String
 
+    let pinned: RexRemote?
+    let node: TailnetPeer?
+
     public init(id: String, name: String, peer: String, directory: String) {
+        self.init(id: id, name: name, peer: peer, directory: directory, pinned: nil, node: nil)
+    }
+
+    init(id: String, name: String, peer: String, directory: String, pinned: RexRemote?, node: TailnetPeer?) {
+        self.pinned = pinned
+        self.node = node
         self.id = id
         self.name = name
         self.peer = peer
@@ -182,6 +191,13 @@ public final class TerminalWorkspace: ObservableObject {
         openWindow(directory: directory, command: command, hosts: hosts, hostID: hostID, skipsSessionPicker: skipsSessionPicker)
     }
 
+    private var standaloneHosts: [TerminalHost]?
+
+    public func updateStandaloneHosts(_ hosts: [TerminalHost]) {
+        standaloneHosts = hosts
+        PtySession.configureHosts(hosts)
+    }
+
     public func newTab() {
         guard let parent = focusedWindow else { return }
         newTab(in: parent)
@@ -189,7 +205,7 @@ public final class TerminalWorkspace: ObservableObject {
 
     func newTab(in parent: NSWindow) {
         guard let controller = parent.contentViewController as? TerminalViewController else { return }
-        openWindow(directory: FileManager.default.homeDirectoryForCurrentUser, hosts: controller.windowHosts,
+        openWindow(directory: FileManager.default.homeDirectoryForCurrentUser, hosts: standaloneHosts ?? controller.windowHosts,
                    hostID: nil, tabbedWith: parent)
     }
 
@@ -198,7 +214,7 @@ public final class TerminalWorkspace: ObservableObject {
     func reopenClosedTab(in parent: NSWindow?) {
         guard let closed = closedWindows.popLast() else { return }
         canReopenClosedTab = !closedWindows.isEmpty
-        openWindow(directory: closed.directory, hosts: closed.hosts, hostID: closed.hostID,
+        openWindow(directory: closed.directory, hosts: standaloneHosts ?? closed.hosts, hostID: closed.hostID,
                    restoredSession: closed.session, tabbedWith: parent)
     }
 

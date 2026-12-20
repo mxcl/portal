@@ -24,6 +24,18 @@ struct PortalTerminalApp: App {
 
     var body: some Scene {
         Settings {
+            TabView {
+                generalSettings.tabItem { Label("General", systemImage: "gearshape") }
+                HostSettings(delegate: delegate).tabItem { Label("Hosts", systemImage: "desktopcomputer") }
+            }.frame(width: 530, height: 425)
+        }
+        .commands {
+            TerminalCommands(workspace: delegate.workspace, enabled: delegate.ready, hosts: delegate.hosts,
+                managesTabs: true, newWindow: { delegate.newWindow() }, newRemoteWindow: delegate.openRemote)
+        }
+    }
+
+    private var generalSettings: some View {
             Form {
                 Section("Completions") {
                     Toggle("Allow Fig completion scripts", isOn: $allowScripts)
@@ -37,12 +49,7 @@ struct PortalTerminalApp: App {
                             .appendingPathComponent("Library/Application Support/RexPortal"))
                     }
                 }
-            }.formStyle(.grouped).frame(width: 450, height: 310)
-        }
-        .commands {
-            TerminalCommands(workspace: delegate.workspace, enabled: delegate.ready,
-                managesTabs: true, newWindow: { delegate.newWindow() })
-        }
+            }.formStyle(.grouped)
     }
 }
 
@@ -50,6 +57,27 @@ struct PortalTerminalApp: App {
 final class TerminalDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     let workspace = TerminalWorkspace()
     private var openedWindow = false
+    @Published private(set) var hosts = loadHosts()
+
+    private static func loadHosts() -> [TerminalHost] {
+        guard let data = UserDefaults.standard.data(forKey: "pairedRexHosts"),
+              let saved = try? JSONDecoder().decode([TerminalHost].self, from: data),
+              Set(saved.map(\.id)).count == saved.count else { return [] }
+        return saved
+    }
+
+    func saveHosts(_ updated: [TerminalHost]) throws {
+        UserDefaults.standard.set(try JSONEncoder().encode(updated), forKey: "pairedRexHosts")
+        workspace.updateStandaloneHosts(updated)
+        hosts = updated
+    }
+
+    func openRemote(_ host: TerminalHost) {
+        guard ready, hosts.contains(host) else { return }
+        openedWindow = true
+        workspace.newWindow(directory: URL(fileURLWithPath: host.directory), hosts: hosts,
+                            hostID: host.id, skipsSessionPicker: true)
+    }
 
     @Published private(set) var ready = Bundle.main.bundleIdentifier != "dev.mxcl.portal.terminal"
     private var pendingFolders: [URL] = []
@@ -76,6 +104,7 @@ final class TerminalDelegate: NSObject, NSApplicationDelegate, ObservableObject 
                     }
                 }
             }
+            workspace.updateStandaloneHosts(hosts)
             for directory in pendingFolders { newWindow(directory: directory, skipsSessionPicker: true) }
             pendingFolders.removeAll()
             if !openedWindow { newWindow(restoringWindows: true) }
@@ -103,8 +132,8 @@ final class TerminalDelegate: NSObject, NSApplicationDelegate, ObservableObject 
     func newWindow(directory: URL = FileManager.default.homeDirectoryForCurrentUser, restoringWindows: Bool = false, skipsSessionPicker: Bool = false) {
         guard ready else { return }
         openedWindow = true
-        if restoringWindows, workspace.restoreWindows(hosts: []) { return }
-        workspace.newWindow(directory: directory, hosts: [], skipsSessionPicker: skipsSessionPicker)
+        if restoringWindows, workspace.restoreWindows(hosts: hosts) { return }
+        workspace.newWindow(directory: directory, hosts: hosts, skipsSessionPicker: skipsSessionPicker)
     }
 
     static func acceptsFolder(_ url: URL) -> Bool {

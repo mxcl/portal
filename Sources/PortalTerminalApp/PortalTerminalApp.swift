@@ -1,12 +1,14 @@
 #if os(macOS)
 import AppKit
 import SwiftUI
+import AppUpdater
 import PortalTerminal
 
 @main
 struct PortalTerminalApp: App {
     @NSApplicationDelegateAdaptor(TerminalDelegate.self) private var delegate
     @AppStorage("allowCompletionScripts") private var allowScripts = false
+    @AppStorage("automaticallyCheckForUpdates") private var automaticUpdates = true
     init() {
         // Support diagnostics on an unpacked build without opening a shell,
         // restoring windows, or dumping transcript data.
@@ -27,9 +29,14 @@ struct PortalTerminalApp: App {
             TabView {
                 generalSettings.tabItem { Label("General", systemImage: "gearshape") }
                 HostSettings(delegate: delegate).tabItem { Label("Hosts", systemImage: "desktopcomputer") }
-            }.frame(width: 530, height: 425)
+            }.frame(width: 530, height: 500)
         }
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button(delegate.updateStatus ?? "Check for Updates…") {
+                    delegate.checkForUpdates()
+                }.disabled(!delegate.ready || delegate.updateStatus != nil)
+            }
             TerminalCommands(workspace: delegate.workspace, enabled: delegate.ready, hosts: delegate.hosts,
                 managesTabs: true, newWindow: { delegate.newWindow() }, newRemoteWindow: delegate.openRemote)
         }
@@ -37,6 +44,9 @@ struct PortalTerminalApp: App {
 
     private var generalSettings: some View {
             Form {
+                Section("Updates") {
+                    Toggle("Automatically check for updates", isOn: $automaticUpdates)
+                }
                 Section("Completions") {
                     Toggle("Allow Fig completion scripts", isOn: $allowScripts)
                     Text("Scripts can run commands in your working directory while you type. Enable only for trusted projects.")
@@ -56,6 +66,9 @@ struct PortalTerminalApp: App {
 @MainActor
 final class TerminalDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     let workspace = TerminalWorkspace()
+    let updater = AppUpdater(owner: "mxcl", repo: "portal")
+    @Published var updateStatus: String?
+    private var replacingApp = false
     private var openedWindow = false
     @Published private(set) var hosts = loadHosts()
 
@@ -83,6 +96,9 @@ final class TerminalDelegate: NSObject, NSApplicationDelegate, ObservableObject 
     private var pendingFolders: [URL] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // AppUpdater briefly launches the replacement to validate it. The probe
+        // must not reconnect sessions or change the saved workspace.
+        if NSRunningApplication(processIdentifier: getppid())?.bundleIdentifier == "dev.mxcl.portal.terminal" { return }
         Task {
             while !ready {
                 do {
@@ -108,6 +124,7 @@ final class TerminalDelegate: NSObject, NSApplicationDelegate, ObservableObject 
             for directory in pendingFolders { newWindow(directory: directory, skipsSessionPicker: true) }
             pendingFolders.removeAll()
             if !openedWindow { newWindow(restoringWindows: true) }
+            if Bundle.main.bundleIdentifier == "dev.mxcl.portal.terminal" { startUpdateChecks() }
         }
     }
 
@@ -149,12 +166,30 @@ final class TerminalDelegate: NSObject, NSApplicationDelegate, ObservableObject 
         }
     }
 
+    func replaceApp(install: () async throws -> Void) async throws {
+        replacingApp = true
+        ready = false
+        workspace.saveWindows()
+        workspace.closeAllWindows()
+        defer { replacingApp = false }
+        do {
+            try await install()
+            // AppUpdater schedules termination after returning. Leave ready false
+            // so applicationShouldTerminate doesn't overwrite the snapshot.
+        } catch {
+            ready = true
+            newWindow(restoringWindows: true)
+            throw error
+        }
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if replacingApp { return .terminateCancel }
         if ready && openedWindow { workspace.saveWindows() }
         return .terminateNow
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { !replacingApp }
 }
 #else
 @main enum PortalTerminalApp { static func main() {} }

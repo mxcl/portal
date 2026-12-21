@@ -27,8 +27,9 @@ esac
 mkdir -p .build
 stage=$(mktemp -d "$PWD/.build/stage.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
-build=(swift build -c "$configuration")
-if $force; then build+=(--scratch-path "$stage/swift"); fi
+scratch="$PWD/.build"
+if $force; then scratch="$stage/swift"; fi
+build=(swift build -c "$configuration" --scratch-path "$scratch")
 "${build[@]}" --product PortalTerminalApp
 bin=$("${build[@]}" --show-bin-path)
 app="$stage/Portal.app"
@@ -37,6 +38,9 @@ resources="$contents/Resources"
 mkdir -p "$contents/MacOS" "$resources"
 cp app/TerminalInfo.plist "$contents/Info.plist"
 cp "$bin/PortalTerminalApp" "$contents/MacOS/"
+ditto "$bin/AppUpdater_AppUpdater.bundle" "$resources/AppUpdater_AppUpdater.bundle"
+cp "$scratch/checkouts/Version/LICENSE" "$resources/Version-LICENSE"
+cp "$scratch/checkouts/AppUpdater/LICENSE.md" "$resources/AppUpdater-LICENSE.md"
 Terminal/scripts/bundle.sh "$contents" "$bin"
 xcrun actool "$PWD/app/terminal/AppIcon.icon" --compile "$resources" --platform macosx \
   --target-device mac --minimum-deployment-target 26.0 --app-icon AppIcon \

@@ -286,6 +286,40 @@ struct TerminalIntegrationTests {
         #expect(!TerminalWorkspace().restoreWindows(hosts: [], defaults: defaults))
     }
 
+    @Test(arguments: [false, true]) @MainActor
+    func updatePreservesWindowsThroughTerminationOrRollback(fails: Bool) async throws {
+        let app = NSApplication.shared
+        let delegate = TerminalDelegate()
+        let defaults = UserDefaults.standard
+        let previous = defaults.object(forKey: "rexTerminalWindows")
+        defer {
+            delegate.workspace.closeAllWindows()
+            defaults.set(previous, forKey: "rexTerminalWindows")
+        }
+        delegate.newWindow()
+        let first = try #require(app.windows.first { $0 is StandaloneTerminalWindow && $0.isVisible })
+        delegate.workspace.newTab(in: first)
+        do {
+            try await delegate.replaceApp {
+                #expect(!delegate.workspace.activateExistingWindow())
+                #expect(!delegate.workspace.canReopenClosedTab)
+                #expect(!delegate.applicationShouldTerminateAfterLastWindowClosed(app))
+                #expect(delegate.applicationShouldTerminate(app) == .terminateCancel)
+                if fails { throw CancellationError() }
+            }
+            #expect(!fails)
+        } catch is CancellationError {
+            #expect(fails)
+            #expect(delegate.workspace.activateExistingWindow())
+        }
+        #expect(delegate.applicationShouldTerminateAfterLastWindowClosed(app))
+        #expect(delegate.applicationShouldTerminate(app) == .terminateNow)
+        let data = try #require(defaults.data(forKey: "rexTerminalWindows"))
+        let snapshot = try JSONDecoder().decode([TerminalWorkspace.SavedWindow].self, from: data)
+        #expect(snapshot.count == 1)
+        #expect(snapshot.first?.tabs.count == 2)
+    }
+
     @Test @MainActor func standaloneRestoresTabGroupsAndOmitsClosedTabs() throws {
         let application = NSApplication.shared
         let suite = "PortalTerminalTests." + UUID().uuidString

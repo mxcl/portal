@@ -201,6 +201,15 @@ public final class TerminalWorkspace: ObservableObject {
         }
     }
 
+    public func closeAllWindows() {
+        // These tabs will be restored together. Keep them out of Reopen Closed Tab.
+        for window in windows {
+            (window as? StandaloneTerminalWindow)?.onClose = nil
+            window.close()
+        }
+        windows.removeAll()
+    }
+
     public func activateExistingWindow() -> Bool {
         guard let window = NSApp.orderedWindows.first(where: { candidate in
             windows.contains { $0 === candidate }
@@ -571,7 +580,7 @@ public struct TerminalCommands: Commands {
                     .keyboardShortcut("t").disabled(!workspace.standaloneFocused)
                 Button("Reopen Closed Tab") { workspace.reopenClosedTab() }
                     .keyboardShortcut("t", modifiers: [.command, .shift])
-                    .disabled(!workspace.canReopenClosedTab)
+                    .disabled(!enabled || !workspace.canReopenClosedTab)
                 Button("Close Tab") { workspace.focusedWindow?.close() }
                     .keyboardShortcut("w").disabled(!workspace.standaloneFocused)
                 Button("Show Previous Tab") { workspace.focusedWindow?.selectPreviousTab(nil) }

@@ -2,21 +2,35 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PORTAL_SIGNING_IDENTITY="${PORTAL_SIGNING_IDENTITY:-Developer ID Application: Max Howell (ZU76A67LGU)}"
-mode=${1:-debug}
-configuration=$mode
-if [[ "$mode" == --notarize || "$mode" == --install ]]; then configuration=release; fi
+install_app=false
+run=false
+force=false
+configuration=debug
+for arg in "$@"; do
+  case "$arg" in
+    debug|release) configuration=$arg ;;
+    --install) install_app=true ;;
+    --run) run=true ;;
+    --force) force=true ;;
+    *) echo "Usage: $0 [debug|release] [--install [--run]] [--force]" >&2; exit 64 ;;
+  esac
+done
+if $run && ! $install_app; then echo '--run requires --install' >&2; exit 64; fi
+if $install_app; then configuration=release; fi
 case "$configuration" in
   debug) timestamp=--timestamp=none ;;
   release)
     [[ "$PORTAL_SIGNING_IDENTITY" == "Developer ID Application: "* ]] || { echo "Developer ID required" >&2; exit 1; }
     timestamp=--timestamp
     ;;
-  *) echo "usage: $0 [debug|release|--notarize|--install]" >&2; exit 2 ;;
 esac
-swift build -c "$configuration" --product PortalTerminalApp
-bin=$(swift build -c "$configuration" --show-bin-path)
+mkdir -p .build
 stage=$(mktemp -d "$PWD/.build/stage.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
+build=(swift build -c "$configuration")
+if $force; then build+=(--scratch-path "$stage/swift"); fi
+"${build[@]}" --product PortalTerminalApp
+bin=$("${build[@]}" --show-bin-path)
 app="$stage/Portal.app"
 contents="$app/Contents"
 resources="$contents/Resources"
@@ -39,9 +53,7 @@ rm -rf "$output/Portal.app"
 mv "$app" "$output/"
 echo "$output/Portal.app"
 
-if [[ "$mode" == --notarize || "$mode" == --install ]]; then
-  /opt/bru/bin/bru run "$PWD/scripts/build-notarize-app.sh" "$output/Portal.app"
-fi
-if [[ "$mode" == --install ]]; then
-  scripts/install-notarized.sh
+if $install_app; then
+  scripts/install.sh
+  if $run; then open /Applications/Portal.app; fi
 fi

@@ -20,28 +20,26 @@ runs the extracted app’s dependency check, and runs Swift, Rust, real Rex and
 stream probe tests. Outputs are in `.build/candidates/<commit>/`. Keep the
 source archive with the matching binary. The ZIP is **pre-notarization**.
 
-## Notarize and install locally
+## Install locally
 
 Portal uses `dev.mxcl.portal.terminal`. Stargate uses `dev.mxcl.stargate`.
 The Rex-backed app keeps its data in `~/Library/Application Support/RexPortal`.
 On first launch it imports saved Rex windows and the completion preference
 from the former Rex Portal beta. It leaves legacy shell sessions alone.
 
-The notarization path is for the maintainer's Developer ID team. After reviewing
+Run `scripts/build.sh --install --run` to build a signed release, install it
+in `/Applications`, and open Portal. Omit `--run` to install without launching.
+Use `--force` for a fresh Swift build. An unchanged installation stays running.
+Before replacing a changed installation, the installer backs it up under
+`~/Library/Application Support/RexPortal/Backups` and asks Portal to quit.
+Local builds and installs skip notarization.
+
+## Notarize a distribution candidate
+
+The notarization helper is for the maintainer's Developer ID team. After reviewing
 the helper, bless it with `/opt/bru/bin/bru bless scripts/build-notarize-app.sh`.
-A change to that helper requires a new blessing. Run one of these commands.
-
-- `scripts/build.sh --notarize` builds a release, submits a temporary ZIP to
-  Apple through IrnBru, waits for acceptance and staples the app in `.build/beta`.
-- `scripts/build.sh --install` also saves a verified copy of the installed Portal
-  under `~/Library/Application Support/RexPortal/Backups` and replaces
-  `/Applications/Portal.app`. Quit the installed app first.
-- `scripts/install-notarized.sh` retries installation of an already stapled
-  build without a second submission.
-
-To notarize an existing candidate, unpack its ZIP and use
+A change to that helper requires a new blessing. Unpack the candidate ZIP and run
 `/opt/bru/bin/bru run "$PWD/scripts/build-notarize-app.sh" "/absolute/path/to/Portal.app"`.
-None of these commands publishes a release.
 
 ## Before public distribution
 

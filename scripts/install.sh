@@ -7,8 +7,6 @@ requirement='anchor apple generic and identifier "dev.mxcl.portal.terminal" and 
 
 verify_portal() {
   codesign --verify --strict --deep -R="$requirement" "$1" || return 1
-  xcrun stapler validate "$1" || return 1
-  spctl --assess --type execute --verbose=2 "$1" || return 1
   "$1/Contents/MacOS/PortalTerminalApp" --check
 }
 
@@ -20,9 +18,13 @@ verify_portal "$stage/Portal.app"
 
 if [[ -e "$target" ]]; then
   codesign --verify --strict --deep -R="$requirement" "$target"
-  if pgrep -f '^/Applications/Portal[.]app/Contents/MacOS/PortalTerminalApp( |$)' >/dev/null; then
-    echo "Quit the installed Portal before replacing it." >&2
-    exit 1
+  code_hash() {
+    codesign -dvvv "$1" 2>&1 | awk -F= '/^CDHash=/ {print $2}'
+  }
+  hash=$(code_hash "$target")
+  if [[ -n "$hash" && "$hash" == "$(code_hash "$stage/Portal.app")" ]]; then
+    echo "Installed Portal is current."
+    exit 0
   fi
   backups="$HOME/Library/Application Support/RexPortal/Backups"
   mkdir -p "$backups"
@@ -38,6 +40,17 @@ if [[ -e "$target" ]]; then
           perror("Portal exchange"); exit(1)
       }' "$stage/Portal.app" "$target"
   }
+  # Ask only the installed copy to quit so it can save its windows.
+  /usr/bin/swift -e 'import AppKit
+    let target = URL(fileURLWithPath: CommandLine.arguments[1]).standardizedFileURL
+    let apps = NSRunningApplication.runningApplications(withBundleIdentifier: "dev.mxcl.portal.terminal")
+        .filter { $0.bundleURL?.standardizedFileURL == target }
+    for app in apps { app.terminate() }
+    let deadline = Date().addingTimeInterval(30)
+    while apps.contains(where: { !$0.isTerminated }) {
+        guard Date() < deadline else { print("Quit Portal and retry installation."); exit(1) }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+    }' "$target"
   swap_portal
   if ! verify_portal "$target"; then
     swap_portal

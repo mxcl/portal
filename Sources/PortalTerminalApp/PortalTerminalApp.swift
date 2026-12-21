@@ -31,15 +31,7 @@ struct PortalTerminalApp: App {
                 HostSettings(delegate: delegate).tabItem { Label("Hosts", systemImage: "desktopcomputer") }
             }.frame(width: 530, height: 500)
         }
-        .commands {
-            CommandGroup(after: .appInfo) {
-                Button(delegate.updateStatus ?? "Check for Updates…") {
-                    delegate.checkForUpdates()
-                }.disabled(!delegate.ready || delegate.updateStatus != nil)
-            }
-            TerminalCommands(workspace: delegate.workspace, enabled: delegate.ready, hosts: delegate.hosts,
-                managesTabs: true, newWindow: { delegate.newWindow() }, newRemoteWindow: delegate.openRemote)
-        }
+        .commands { PortalCommands(delegate: delegate) }
     }
 
     private var generalSettings: some View {
@@ -60,6 +52,20 @@ struct PortalTerminalApp: App {
                     }
                 }
             }.formStyle(.grouped)
+    }
+}
+
+private struct PortalCommands: Commands {
+    @ObservedObject var delegate: TerminalDelegate
+
+    var body: some Commands {
+        CommandGroup(after: .appInfo) {
+            Button(delegate.updateStatus ?? "Check for Updates…") {
+                delegate.checkForUpdates()
+            }.disabled(!delegate.ready || delegate.updateStatus != nil)
+        }
+        TerminalCommands(workspace: delegate.workspace, enabled: delegate.ready, hosts: delegate.hosts,
+            managesTabs: true, newWindow: { delegate.newWindow() }, newRemoteWindow: delegate.openRemote)
     }
 }
 

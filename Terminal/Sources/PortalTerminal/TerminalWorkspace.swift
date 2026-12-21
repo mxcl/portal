@@ -102,19 +102,30 @@ public final class TerminalWorkspace: ObservableObject {
 
 
     @Published fileprivate var standaloneFocused = false
+    @Published fileprivate var inFullScreen = false
     private var focusObserver: AnyCancellable?
 
     public init() {
         focusObserver = NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)
             .merge(with: NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification))
+            .merge(with: NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification))
+            .merge(with: NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification))
             .sink { [weak self] notification in
-                if let controller = self?.activeController, controller.isViewLoaded,
-                   let window = notification.object as? NSWindow, controller.view.window === window {
-                    if notification.name == NSWindow.didBecomeKeyNotification {
+                guard let self, let window = notification.object as? NSWindow else { return }
+                // NSApp.keyWindow can still be nil or point to the previous tab here.
+                switch notification.name {
+                case NSWindow.didBecomeKeyNotification:
+                    standaloneFocused = window is StandaloneTerminalWindow
+                    if let controller = activeController, controller.isViewLoaded, controller.view.window === window {
                         controller.windowDidBecomeActive()
                     }
+                case NSWindow.didResignKeyNotification:
+                    standaloneFocused = false
+                    return
+                default:
+                    guard window.isKeyWindow else { return }
                 }
-                self?.standaloneFocused = (NSApp.keyWindow?.contentViewController as? TerminalViewController)?.standalone == true
+                inFullScreen = window.styleMask.contains(.fullScreen)
             }
     }
 
@@ -583,15 +594,23 @@ public struct TerminalCommands: Commands {
                     .disabled(!enabled || !workspace.canReopenClosedTab)
                 Button("Close Tab") { workspace.focusedWindow?.close() }
                     .keyboardShortcut("w").disabled(!workspace.standaloneFocused)
-                Button("Show Previous Tab") { workspace.focusedWindow?.selectPreviousTab(nil) }
-                    .keyboardShortcut("[", modifiers: [.command, .shift]).disabled(!workspace.standaloneFocused)
-                Button("Show Next Tab") { workspace.focusedWindow?.selectNextTab(nil) }
-                    .keyboardShortcut("]", modifiers: [.command, .shift]).disabled(!workspace.standaloneFocused)
                 Button("Move Tab to New Window") { workspace.focusedWindow?.moveTabToNewWindow(nil) }
                     .disabled(!workspace.standaloneFocused)
             }
         }
         CommandGroup(after: .toolbar) {
+            if managesTabs {
+                Button("Show Previous Tab") { workspace.focusedWindow?.selectPreviousTab(nil) }
+                    .keyboardShortcut("[", modifiers: [.command, .shift]).disabled(!workspace.standaloneFocused)
+                Button("Show Next Tab") { workspace.focusedWindow?.selectNextTab(nil) }
+                    .keyboardShortcut("]", modifiers: [.command, .shift]).disabled(!workspace.standaloneFocused)
+                Button("Show All Tabs") { workspace.focusedWindow?.toggleTabOverview(nil) }
+                    .disabled(!workspace.standaloneFocused)
+                Divider()
+                Button(workspace.inFullScreen ? "Exit Full Screen" : "Enter Full Screen") { workspace.focusedWindow?.toggleFullScreen(nil) }
+                    .keyboardShortcut("f", modifiers: [.control, .command])
+                    .disabled(!workspace.standaloneFocused)
+            }
             if let nextProjectTerminal {
                 Button("Next Project Terminal", action: nextProjectTerminal)
                     .keyboardShortcut("t", modifiers: [.command, .option, .shift])

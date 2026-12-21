@@ -64,6 +64,18 @@ private struct PortalCommands: Commands {
                 delegate.checkForUpdates()
             }.disabled(!delegate.ready || delegate.updateStatus != nil)
         }
+        // Close Tab owns ⌘W. AppKit's default Close All alternate can leave
+        // a blank row when its matching Close item loses that shortcut.
+        CommandGroup(replacing: .saveItem) {
+            Button("Close Window") { NSApp.keyWindow?.performClose(nil) }
+                .keyboardShortcut("w", modifiers: [.command, .shift])
+            Button("Close All") {
+                for window in NSApp.windows where window.canBecomeMain && (window.isVisible || window.isMiniaturized) {
+                    window.performClose(nil)
+                }
+            }
+            .keyboardShortcut("w", modifiers: [.command, .option])
+        }
         TerminalCommands(workspace: delegate.workspace, enabled: delegate.ready, hosts: delegate.hosts,
             managesTabs: true, newWindow: { delegate.newWindow() }, newRemoteWindow: delegate.openRemote)
     }

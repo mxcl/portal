@@ -1,8 +1,17 @@
-# Portal 1.0.0-rc.1
+# Portal 1.0.0-rc.2
 
 Portal is an independent macOS terminal that groups commands into blocks.
 Rex Server keeps the shells running. This release candidate supports the specific Rex build
 listed in the [README](README.md). The binary stream protocol can change.
+
+## Changes in rc.2
+
+- Portal checks GitHub for updates daily and asks before installing. You can
+  disable automatic checks in Settings or choose **Portal → Check for Updates…**.
+  If you use rc.1, install this release manually to get the updater.
+- Closing the last window with the red button restores its tabs on next launch.
+  Closing the last tab with ⌘W opens the session picker next time.
+- Claude’s chooser stays in place during terminal capability negotiation.
 
 ## Getting started
 

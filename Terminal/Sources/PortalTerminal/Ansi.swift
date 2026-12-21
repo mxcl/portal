@@ -52,9 +52,37 @@ enum Ansi {
         NSAttributedString(string: " ", attributes: TextStyle().attributes())
     }
 
+    // Consume unsupported strings without buffering image payloads between reads.
+    private enum ControlString {
+        case osc, other
+
+        init?(_ introducer: Unicode.Scalar) {
+            switch introducer {
+            case "]": self = .osc
+            case "_", "P", "^", "X": self = .other // APC, DCS, PM, SOS
+            default: return nil
+            }
+        }
+
+        static func consume(_ scalar: Unicode.Scalar, in state: inout Self?) -> Bool {
+            guard let current = state else { return false }
+            switch scalar.value {
+            case 0x1B:
+                // Let processEscape consume ST (ESC backslash) or a new sequence.
+                state = nil
+                return false
+            case 0x18, 0x1A, 0x9C: state = nil // CAN, SUB, ST
+            case 0x07 where current == .osc: state = nil
+            default: break
+            }
+            return true
+        }
+    }
+
     final class StyledTextRenderer {
         private static let maxLineCells = 2_000
 
+        private var controlString: ControlString?
         private var pending = ""
         private var style = TextStyle()
         private var lines: [[Cell]] = [[]]
@@ -85,6 +113,7 @@ enum Ansi {
         }
 
         func reset() {
+            controlString = nil
             pending.removeAll()
             style = TextStyle()
             lines = [[]]
@@ -108,7 +137,10 @@ enum Ansi {
             var index = 0
             while index < scalars.count {
                 let scalar = scalars[index]
-
+                if ControlString.consume(scalar, in: &controlString) {
+                    index += 1
+                    continue
+                }
                 switch scalar.value {
                 case 0x1B:
                     guard processEscape(scalars, index: &index) else {
@@ -160,23 +192,10 @@ enum Ansi {
                 return false
             }
 
-            if introducer == "]" {
-                var cursor = index + 2
-                while cursor < scalars.count {
-                    if scalars[cursor].value == 0x07 {
-                        index = cursor + 1
-                        return true
-                    }
-                    if scalars[cursor].value == 0x1B {
-                        guard cursor + 1 < scalars.count else { return false }
-                        if scalars[cursor + 1] == "\\" {
-                            index = cursor + 2
-                            return true
-                        }
-                    }
-                    cursor += 1
-                }
-                return false
+            if let string = ControlString(introducer) {
+                controlString = string
+                index += 2
+                return true
             }
 
             if Ansi.isCharacterSetSelectionIntroducer(introducer) {
@@ -210,6 +229,8 @@ enum Ansi {
             body: C,
             final: Unicode.Scalar
         ) where C.Element == Unicode.Scalar {
+            // Private keyboard controls (e.g. CSI > 5 u) aren't cursor restores or SGR.
+            if let first = body.first, (0x3C...0x3E).contains(first.value) { return }
             let privateMode = body.first == "?"
             guard !privateMode else { return }
 
@@ -497,6 +518,7 @@ enum Ansi {
         private var cursorCol = 0
         private var savedCursorRow = 0
         private var savedCursorCol = 0
+        private var controlString: ControlString?
         private var pending = ""
         private var isAlternateScreenActive = false
         private var isApplicationCursorModeActive = false
@@ -552,6 +574,7 @@ enum Ansi {
             cursorCol = 0
             savedCursorRow = 0
             savedCursorCol = 0
+            controlString = nil
             pending.removeAll()
             isAlternateScreenActive = false
             isApplicationCursorModeActive = false
@@ -572,6 +595,10 @@ enum Ansi {
             var index = 0
             while index < scalars.count {
                 let scalar = scalars[index]
+                if ControlString.consume(scalar, in: &controlString) {
+                    index += 1
+                    continue
+                }
                 switch scalar.value {
                 case 0x1B:
                     guard processEscape(scalars, index: &index) else {
@@ -631,23 +658,10 @@ enum Ansi {
                 return false
             }
 
-            if introducer == "]" {
-                var cursor = index + 2
-                while cursor < scalars.count {
-                    if scalars[cursor].value == 0x07 {
-                        index = cursor + 1
-                        return true
-                    }
-                    if scalars[cursor].value == 0x1B {
-                        guard cursor + 1 < scalars.count else { return false }
-                        if scalars[cursor + 1] == "\\" {
-                            index = cursor + 2
-                            return true
-                        }
-                    }
-                    cursor += 1
-                }
-                return false
+            if let string = ControlString(introducer) {
+                controlString = string
+                index += 2
+                return true
             }
 
             if Ansi.isCharacterSetSelectionIntroducer(introducer) {
@@ -681,9 +695,12 @@ enum Ansi {
             body: C,
             final: Unicode.Scalar
         ) where C.Element == Unicode.Scalar {
+            // Private keyboard controls (e.g. CSI > 5 u) aren't cursor restores or SGR.
+            if let first = body.first, (0x3C...0x3E).contains(first.value) { return }
             let privateMode = body.first == "?"
 
             if privateMode {
+                guard final == "h" || final == "l" else { return }
                 isWrapPending = false
                 let parameters = parseParameters(body.dropFirst())
                 handlePrivateMode(parameters: parameters, final: final)

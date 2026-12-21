@@ -1,8 +1,15 @@
-# Portal 1.0.0-rc.2
+# Portal 1.0.0-rc.3
 
 Portal is an independent macOS terminal that groups commands into blocks.
 Rex Server keeps the shells running. This release candidate supports the specific Rex build
 listed in the [README](README.md). The binary stream protocol can change.
+
+## Changes in rc.3
+
+- **Portal → Check for Updates…** now enables after startup. Tab and history
+  commands also follow the active window.
+- **View** now includes tab navigation, Show All Tabs and full-screen controls.
+- The disk image includes an Applications shortcut and the Night Pass background.
 
 ## Changes in rc.2
 

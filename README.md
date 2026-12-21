@@ -18,11 +18,11 @@ You’ll need an Apple Silicon Mac running macOS 26 or newer. Install [Rex]
 in `/Applications` and open it once.
 
 > [!IMPORTANT]
-> This is **1.0.0-rc.2**. I’ve tested it with **Rex 1.0.1**, API 31, build
+> This is **1.0.0-rc.3**. I’ve tested it with **Rex 1.0.1**, API 31, build
 > `fd6318a2`. The streaming protocol is private, so Portal checks the exact
 > build. If you update Rex you may have to wait for me to catch up.
 
-[Download Portal for Mac](https://github.com/mxcl/portal/releases/download/v1.0.0-rc.2/Portal-1.0.0-rc.2-macos-arm64.zip), unzip it and drag **Portal.app** into Applications.
+[Download Portal for Mac](https://github.com/mxcl/portal/releases/download/v1.0.0-rc.3/Portal-1.0.0-rc.3-macos-arm64.zip), unzip it and drag **Portal.app** into Applications.
 
 Or build it with Xcode, Rust (edition 2024) and Python 3.
 

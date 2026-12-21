@@ -245,6 +245,47 @@ struct TerminalIntegrationTests {
         #expect(updates.allSatisfy { $0.sections.map(\.location) == [.remoteHost("alpha"), .remoteHost("zebra"), .local] })
     }
 
+    @Test(arguments: [1, 2]) @MainActor
+    func redButtonRestoresWindowAndCommandWLeavesPicker(tabCount: Int) throws {
+        let application = NSApplication.shared
+        let suite = "PortalTerminalTests." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            for window in application.windows where window is StandaloneTerminalWindow { window.close() }
+        }
+        let workspace = TerminalWorkspace()
+        workspace.newWindow(directory: URL(fileURLWithPath: "/tmp"))
+        let first = try #require(application.windows.first { $0 is StandaloneTerminalWindow })
+        if tabCount == 2 { workspace.newTab(in: first) }
+        let selected = first.tabGroup?.selectedWindow ?? first
+        let frame = selected.frame
+        let button = try #require(selected.standardWindowButton(.closeButton))
+        button.performClick(nil)
+        #expect(!workspace.activateExistingWindow())
+        workspace.saveWindows(defaults: defaults)
+        let data = try #require(defaults.data(forKey: "rexTerminalWindows"))
+        let saved = try JSONDecoder().decode([TerminalWorkspace.SavedWindow].self, from: data)
+        #expect(saved.count == 1)
+        #expect(saved.first?.tabs.count == tabCount)
+        #expect(saved.first?.selectedIndex == tabCount - 1)
+        #expect(saved.first?.frame == NSStringFromRect(frame))
+
+        #expect(workspace.restoreWindows(hosts: [], defaults: defaults))
+        let restored = try #require(application.windows.first { $0 is StandaloneTerminalWindow && $0.isVisible })
+        let tabs = restored.tabGroup?.windows ?? [restored]
+        #expect(tabs.count == tabCount)
+        #expect((restored.tabGroup?.selectedWindow ?? restored) === tabs.last)
+        for tab in tabs.reversed() {
+            let key = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero,
+                modifierFlags: .command, timestamp: 0, windowNumber: tab.windowNumber,
+                context: nil, characters: "w", charactersIgnoringModifiers: "w", isARepeat: false, keyCode: 13))
+            #expect(tab.performKeyEquivalent(with: key))
+        }
+        workspace.saveWindows(defaults: defaults)
+        #expect(!TerminalWorkspace().restoreWindows(hosts: [], defaults: defaults))
+    }
+
     @Test @MainActor func standaloneRestoresTabGroupsAndOmitsClosedTabs() throws {
         let application = NSApplication.shared
         let suite = "PortalTerminalTests." + UUID().uuidString

@@ -130,10 +130,31 @@ public final class TerminalWorkspace: ObservableObject {
         var hostID: String?
     }
 
+    private var closingSnapshot: [SavedWindow]?
+
+    fileprivate func closeWindowGroup(_ window: NSWindow) {
+        // AppKit dismantles the tab group before the app delegate saves on quit.
+        let group = window.tabGroup?.windows ?? [window]
+        if group.count == windows.count {
+            closingSnapshot = windowSnapshot()
+        }
+        for tab in group where tab !== window { tab.close() }
+        window.close()
+    }
+
     // The standalone app owns this snapshot; embedded terminals keep their own catalog.
     public func saveWindows(defaults: UserDefaults = .standard) {
+        let saved = closingSnapshot ?? windowSnapshot()
+        do {
+            defaults.set(try JSONEncoder().encode(saved), forKey: "rexTerminalWindows")
+        } catch {
+            NSLog("Failed to save terminal windows: \(error)")
+        }
+    }
+
+    private func windowSnapshot() -> [SavedWindow] {
         var seen = Set<ObjectIdentifier>()
-        let saved = windows.compactMap { window -> SavedWindow? in
+        return windows.compactMap { window -> SavedWindow? in
             guard !seen.contains(ObjectIdentifier(window)) else { return nil }
             let group = (window.tabGroup?.windows ?? [window]).filter { candidate in
                 windows.contains { $0 === candidate }
@@ -147,11 +168,6 @@ public final class TerminalWorkspace: ObservableObject {
             return SavedWindow(tabs: tabs,
                 selectedIndex: group.firstIndex { $0 === window.tabGroup?.selectedWindow } ?? 0,
                 frame: NSStringFromRect(window.frame))
-        }
-        do {
-            defaults.set(try JSONEncoder().encode(saved), forKey: "rexTerminalWindows")
-        } catch {
-            NSLog("Failed to save terminal windows: \(error)")
         }
     }
 
@@ -268,6 +284,10 @@ public final class TerminalWorkspace: ObservableObject {
         // Installing the controller sizes the window to its initially unsized view.
         // Apply the launch size after attachment, before centering or native tabbing.
         window.setContentSize(NSSize(width: 1120, height: 760))
+        let closeButton = window.standardWindowButton(.closeButton)
+        closeButton?.target = window
+        closeButton?.action = #selector(StandaloneTerminalWindow.closeWindowGroup)
+        closingSnapshot = nil
         windows.append(window)
         if let parent {
             parent.tabbingMode = .preferred
@@ -452,13 +472,17 @@ final class StandaloneTerminalWindow: NSWindow, NSWindowDelegate {
                 workspace?.newTab(in: self)
                 return true
             case "w":
-                performClose(nil)
+                close()
                 return true
             default:
                 break
             }
         }
         return super.performKeyEquivalent(with: event)
+    }
+
+    @objc func closeWindowGroup() {
+        workspace?.closeWindowGroup(self)
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -548,7 +572,7 @@ public struct TerminalCommands: Commands {
                 Button("Reopen Closed Tab") { workspace.reopenClosedTab() }
                     .keyboardShortcut("t", modifiers: [.command, .shift])
                     .disabled(!workspace.canReopenClosedTab)
-                Button("Close Tab") { workspace.focusedWindow?.performClose(nil) }
+                Button("Close Tab") { workspace.focusedWindow?.close() }
                     .keyboardShortcut("w").disabled(!workspace.standaloneFocused)
                 Button("Show Previous Tab") { workspace.focusedWindow?.selectPreviousTab(nil) }
                     .keyboardShortcut("[", modifiers: [.command, .shift]).disabled(!workspace.standaloneFocused)

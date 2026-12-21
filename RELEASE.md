@@ -52,7 +52,9 @@ A change to that helper requires a new blessing. Unpack the candidate ZIP and ru
   helper above. Run `spctl --assess --type execute --verbose=4` on the stapled app.
 - Repackage the stapled app with `ditto -c -k --keepParent --sequesterRsrc`.
   Run `scripts/package-dmg.sh /absolute/path/to/Portal.app .build/distribution`
-  on the same stapled app. Recompute SHA-256 for both files and verify both copies.
+  on the same stapled app. This uses uvx to run dmgbuild. Mount the DMG and check
+  that Finder shows Portal on the left and the Applications link on the right
+  above the Night Pass ridge. Recompute SHA-256 for both files and verify both copies.
 - Attach `Portal-<version>.dmg` to the matching `v<version>` GitHub release in
   `mxcl/portal`. The version must match `CFBundleShortVersionString`. Keep the
   ZIP for manual downloads. [AppUpdater](https://github.com/mxcl/AppUpdater)

@@ -9,9 +9,9 @@ version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.pli
 mkdir -p "$out"
 stage=$(mktemp -d "$out/.dmg.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
-mkdir "$stage/image"
-ditto "$app" "$stage/image/Portal.app"
-hdiutil create -quiet -format UDZO -fs HFS+ -volname Portal -srcfolder "$stage/image" "$stage/Portal.dmg"
+assets="$(dirname "$0")/dmg"
+uvx dmgbuild@2.0.0 -s "$assets/settings.py" -D "app=$app" \
+  -D "background=$assets/night-pass.png" Portal "$stage/Portal.dmg"
 hdiutil verify -quiet "$stage/Portal.dmg"
 mv "$stage/Portal.dmg" "$out/Portal-$version.dmg"
 echo "$out/Portal-$version.dmg"

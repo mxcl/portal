@@ -41,7 +41,9 @@ for item in "$app/Contents/MacOS/PortalTerminalApp" "$app/Contents/Helpers/"*; d
   lipo -verify_arch "$arch" "$item"
 done
 [[ "$("$app/Contents/Helpers/portal-completions" --version)" == "portal-completions $version" ]]
-for item in Portal-LICENSE Portal-Terminal-LICENSE Rust-Licenses.txt completions/fig/LICENSE \
+for item in AppUpdater-LICENSE.md Version-LICENSE \
+  AppUpdater_AppUpdater.bundle/Contents/Resources/{trusted-root,tuf-root}.json \
+  Portal-LICENSE Portal-Terminal-LICENSE Rust-Licenses.txt completions/fig/LICENSE \
   RexPortal_PortalTerminal.bundle/Contents/Resources/completions/command-descriptions.json; do
   test -s "$app/Contents/Resources/$item"
 done
@@ -50,8 +52,9 @@ GIT_CONFIG_GLOBAL=/dev/null cargo test --manifest-path Terminal/TerminalHelpers/
 REX_PORTAL_INTEGRATION=1 REX_PORTAL_TEST_APP="$app" swift test
 REX_PORTAL_INTEGRATION=1 REX_PORTAL_TEST_APP="$app" swift test --package-path Terminal
 uv run scripts/probe-rex-stream.py
+scripts/package-dmg.sh "$app" "$stage"
 cd "$out"
 mv "$stage/source.tar.gz" "$name-source.tar.gz"
-mv "$stage/$name.zip" .
-shasum -a 256 "$name.zip" "$name-source.tar.gz" > SHA256SUMS
+mv "$stage/$name.zip" "$stage/Portal-$version.dmg" .
+shasum -a 256 "Portal-$version.dmg" "$name.zip" "$name-source.tar.gz" > SHA256SUMS
 echo "Local pre-notarization candidate in $out"

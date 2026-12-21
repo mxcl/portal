@@ -18,7 +18,7 @@ pinned Fig archive, collects licenses, and signs both helpers and the app with
 the hardened runtime. It extracts the ZIP, verifies signatures and architecture,
 runs the extracted app’s dependency check, and runs Swift, Rust, real Rex and
 stream probe tests. Outputs are in `.build/candidates/<commit>/`. Keep the
-source archive with the matching binary. The ZIP is **pre-notarization**.
+source archive with the matching binary. The ZIP and DMG are **pre-notarization**.
 
 ## Install locally
 
@@ -51,7 +51,13 @@ A change to that helper requires a new blessing. Unpack the candidate ZIP and ru
 - After approval for external submission, notarize the exact candidate using the
   helper above. Run `spctl --assess --type execute --verbose=4` on the stapled app.
 - Repackage the stapled app with `ditto -c -k --keepParent --sequesterRsrc`.
-  Recompute SHA-256 for the final ZIP. Verify the extracted copy again.
+  Run `scripts/package-dmg.sh /absolute/path/to/Portal.app .build/distribution`
+  on the same stapled app. Recompute SHA-256 for both files and verify both copies.
+- Attach `Portal-<version>.dmg` to the matching `v<version>` GitHub release in
+  `mxcl/portal`. The version must match `CFBundleShortVersionString`. Keep the
+  ZIP for manual downloads. [AppUpdater](https://github.com/mxcl/AppUpdater)
+  discovers the DMG and requires the same signing identity and bundle identifier.
+  Mark prereleases on GitHub so stable installations skip them.
 - Test a quarantined copy on a clean Apple silicon Mac without developer tools,
   including macOS 26. Check missing Rex, incompatible Rex, a successful launch,
   Finder folder opening, commands, vi, reconnect, quit and restore, and both
